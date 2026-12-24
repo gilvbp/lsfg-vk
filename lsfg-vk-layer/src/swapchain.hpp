@@ -81,6 +81,7 @@ namespace lsfgvk::layer {
 
         ls::lazy<vk::CommandBuffer> renderCommandBuffer;
         ls::lazy<vk::Fence> renderFence;
+        bool renderPending{false}; // whether the fence is going to be signaled
         struct RenderPass {
             vk::CommandBuffer commandBuffer;
             vk::Semaphore acquireSemaphore;

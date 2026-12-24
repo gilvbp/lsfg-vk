@@ -457,9 +457,14 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
 
     // wait for completion of previous frame. has to happen before recording:
     // the capture command buffer may still be pending until then
-    if (this->fidx && !this->renderFence->wait(vk, 150ULL * 1000 * 1000))
-        throw ls::vulkan_error(VK_TIMEOUT, "vkWaitForFences() failed");
-    this->renderFence->reset(vk);
+    // games take hundreds of milliseconds for a frame while loading, and many stop
+    // presenting for good once a present fails: only give up when truly stuck
+    if (this->renderPending) {
+        if (!this->renderFence->wait(vk, 10ULL * 1000 * 1000 * 1000))
+            throw ls::vulkan_error(VK_TIMEOUT, "previous frame did not complete within 10 seconds");
+        this->renderFence->reset(vk);
+        this->renderPending = false;
+    }
 
     // record the capture blit (shared by both sync modes)
     const auto& cmdbuf = *this->renderCommandBuffer;
@@ -697,6 +702,8 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
 
         this->idx++;
     }
+
+    this->renderPending = true; // the last pass signals the fence
 
     // present original swapchain image
     auto& lastPCS = this->postCopySemaphores.at((this->idx - 1) % this->postCopySemaphores.size());
