@@ -13,6 +13,7 @@
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
 
 #include "lsfg-vk-nvlink/bridge.hpp"
+#include "telemetry.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -100,6 +101,9 @@ namespace lsfgvk::layer {
 
         ls::GameConf profile;
         SwapchainInfo info;
+
+        // set when statistics were asked for. declared last: it watches the timeline
+        std::unique_ptr<Telemetry> telemetry;
     };
 
 }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include "swapchain.hpp"
+#include "telemetry.hpp"
 #include "lsfg-vk-backend/lsfgvk.hpp"
 #include "lsfg-vk-common/configuration/config.hpp"
 #include "lsfg-vk-common/helpers/errors.hpp"
@@ -426,12 +427,20 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
             vk::Semaphore(vk)
         );
     }
+
+    // sync fds leave no timeline to watch
+    this->telemetry = Telemetry::create(vk,
+        this->crossDevice ? VK_NULL_HANDLE : this->syncSemaphore->handle());
 }
 
 VkResult Swapchain::present(const vk::Vulkan& vk,
         VkQueue queue, VkSwapchainKHR swapchain,
         void* next_chain, uint32_t imageIdx,
         const std::vector<VkSemaphore>& semaphores) {
+    using Phase = Telemetry::Phase;
+    auto* stats = this->telemetry.get();
+    const Telemetry::Scope call(stats);
+
     const auto& swapchainImage = this->info.images.at(imageIdx);
     const auto& sourceImage = this->sourceImages.at(this->fidx % 2);
 
@@ -464,6 +473,7 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
     // games take hundreds of milliseconds for a frame while loading, and many stop
     // presenting for good once a present fails: only give up when truly stuck
     if (this->renderPending) {
+        const Telemetry::Scope wait(stats, Phase::Previous);
         if (!this->renderFence->wait(vk, 10ULL * 1000 * 1000 * 1000))
             throw ls::vulkan_error(VK_TIMEOUT, "previous frame did not complete within 10 seconds");
         this->renderFence->reset(vk);
@@ -564,6 +574,9 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
             throw ls::error("failed to schedule frames", e);
         }
 
+        if (stats)
+            stats->generation(this->idx, this->idx + this->destinationImages.size());
+
         cmdbuf.end(vk);
         cmdbuf.submit(vk,
             semaphores, VK_NULL_HANDLE, 0,
@@ -589,11 +602,15 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
 
         // acquire swapchain image
         uint32_t aqImageIdx{};
-        auto res = vk.df().AcquireNextImageKHR(vk.dev(), swapchain,
-            UINT64_MAX, pass.acquireSemaphore.handle(),
-            VK_NULL_HANDLE,
-            &aqImageIdx
-        );
+        VkResult res{};
+        {
+            const Telemetry::Scope wait(stats, Phase::Acquire);
+            res = vk.df().AcquireNextImageKHR(vk.dev(), swapchain,
+                UINT64_MAX, pass.acquireSemaphore.handle(),
+                VK_NULL_HANDLE,
+                &aqImageIdx
+            );
+        }
         if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
             throw ls::vulkan_error(res, "vkAcquireNextImageKHR() failed");
 
@@ -700,11 +717,14 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
             .pImageIndices = &aqImageIdx,
         };
         {
+            const Telemetry::Scope wait(stats, Phase::Present);
             const auto lock = vk.lockQueue();
             res = vk.df().QueuePresentKHR(presentQueue, &presentInfo);
         }
         if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
             throw ls::vulkan_error(res, "vkQueuePresentKHR() failed");
+        if (stats)
+            stats->generatedFrame();
 
         this->idx++;
     }
@@ -721,9 +741,12 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         .pSwapchains = &swapchain,
         .pImageIndices = &imageIdx,
     };
-    auto lock = vk.lockQueue();
-    auto res = vk.df().QueuePresentKHR(presentQueue, &presentInfo);
-    lock.unlock();
+    VkResult res{};
+    {
+        const Telemetry::Scope wait(stats, Phase::Present);
+        const auto lock = vk.lockQueue();
+        res = vk.df().QueuePresentKHR(presentQueue, &presentInfo);
+    }
     if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
         throw ls::vulkan_error(res, "vkQueuePresentKHR() failed");
 

@@ -1,7 +1,8 @@
 set(LAYER_SOURCES
     "src/entrypoint.cpp"
     "src/instance.cpp"
-    "src/swapchain.cpp")
+    "src/swapchain.cpp"
+    "src/telemetry.cpp")
 
 add_library(lsfg-vk-layer SHARED ${LAYER_SOURCES})
 

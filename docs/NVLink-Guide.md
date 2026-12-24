@@ -81,6 +81,26 @@ build/lsfg-vk-cli/lsfg-vk-cli nvlink -d "/path/to/Lossless.dll" -a \
     -r 0000:41:00.0 -g 0000:83:00.0 -w 3840 -h 2160 -m 3 -f 0.5
 ```
 
+## Seeing where the time goes
+
+Set `LSFGVK_STATS=1` to print a line every two seconds while a game presents. It works
+with one GPU as well. Times are averages per real frame:
+
+```
+lsfg-vk: stats: 24.7 real + 24.7 generated fps | frame 40.44 ms (worst 40.65) | game 40.12 ms | layer 0.32 ms: previous 0.00, acquire 0.01, present 0.08, other 0.23 | generation 3.01 ms (worst 3.37)
+```
+
+| Value | Meaning | If it is high |
+| --- | --- | --- |
+| `game` | Between two present calls | The game or its GPU is the limit |
+| `previous` | Waiting for the previous frame to finish | Generation or the game's GPU does not keep up |
+| `acquire` | Waiting for a swapchain image | Normal when V-Sync limits the frame rate |
+| `present` | Handing images to the driver | The driver or the compositor holds the frame back |
+| `generation` | From the captured to the last generated frame, copies included | Low clocks or a busy GPU |
+
+`generation` runs next to the game and is not part of `layer`. It is missing with the
+dma-buf transport. These are times on the CPU, not the latency from input to screen.
+
 ## How it works
 
 Both cards own a complete set of images and a timeline semaphore, exported as
