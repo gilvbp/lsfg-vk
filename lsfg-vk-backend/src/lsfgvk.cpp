@@ -511,6 +511,10 @@ std::array<uint8_t, 16> Instance::selectedDeviceUUID() const {
     return this->m_impl->selectedDeviceUUID();
 }
 
+const vk::Vulkan& Instance::vulkan() const {
+    return this->m_impl->getVulkan();
+}
+
 bool Instance::selectedDeviceSupportsDmaBuf() const {
     return this->m_impl->selectedDeviceSupportsDmaBuf();
 }

@@ -79,6 +79,10 @@ namespace vk {
         /// @return the extent of the image
         [[nodiscard]] VkExtent2D getExtent() const { return this->extent; }
 
+        /// get the size of the memory allocation backing the image
+        /// @return the size in bytes
+        [[nodiscard]] VkDeviceSize getAllocationSize() const { return this->allocationSize; }
+
         /// export the image memory as a dma-buf file descriptor
         /// @param vk the vulkan instance
         /// @return descriptor with an owned fd (caller must close() it), allocation size and row pitch

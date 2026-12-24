@@ -12,7 +12,10 @@
 #include "lsfg-vk-common/vulkan/timeline_semaphore.hpp"
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
 
+#include "lsfg-vk-nvlink/bridge.hpp"
+
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -87,6 +90,10 @@ namespace lsfgvk::layer {
 
         ls::R<backend::Instance> instance;
         ls::owned_ptr<ls::R<backend::Context>> ctx;
+        // set when frames cross over nvlink. the context then runs in same-device
+        // mode on the processing gpu. declared after ctx: the bridge has to be
+        // drained before the backend waits for its device to become idle
+        std::unique_ptr<nvlink::Bridge> bridge;
         size_t idx{1};
         size_t fidx{0}; // real frame index
 

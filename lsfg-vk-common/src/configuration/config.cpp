@@ -106,6 +106,16 @@ namespace {
             return Pacing::None;
         throw ls::error("unknown pacing method: " + str);
     }
+    /// parse a transport from string
+    Transport transportFromString(const std::string& str) {
+        if (str == "auto")
+            return Transport::Auto;
+        if (str == "dmabuf")
+            return Transport::DmaBuf;
+        if (str == "nvlink")
+            return Transport::NvLink;
+        throw ls::error("unknown transport: " + str);
+    }
     /// parse the global configuration
     GlobalConf parseGlobalConf(const toml::table& tbl) {
         const GlobalConf conf{
@@ -127,7 +137,8 @@ namespace {
             .multiplier = tbl["multiplier"].value_or(2U),
             .flow_scale = tbl["flow_scale"].value_or(1.0F),
             .performance_mode = tbl["performance_mode"].value_or(false),
-            .pacing = parcingFromString(tbl["pacing"].value_or<std::string>("none"))
+            .pacing = parcingFromString(tbl["pacing"].value_or<std::string>("none")),
+            .transport = transportFromString(tbl["transport"].value_or<std::string>("auto"))
         };
 
         if (conf.multiplier <= 1)
@@ -179,6 +190,8 @@ namespace {
         if (performance) conf.performance_mode = std::string(performance) == "1";
         const char* pacing = std::getenv("LSFGVK_PACING");
         if (pacing) conf.pacing = parcingFromString(std::string(pacing));
+        const char* transport = std::getenv("LSFGVK_TRANSPORT");
+        if (transport) conf.transport = transportFromString(std::string(transport));
 
         if (conf.multiplier <= 1)
             throw ls::error("multiplier must be greater than 1");
@@ -245,6 +258,17 @@ void ConfigFile::write(const std::filesystem::path& path) const {
         switch (conf.pacing) {
             case Pacing::None:
                 profile.insert("pacing", "none");
+                break;
+        }
+
+        switch (conf.transport) {
+            case Transport::Auto:
+                break; // default, keep files written by older versions unchanged
+            case Transport::DmaBuf:
+                profile.insert("transport", "dmabuf");
+                break;
+            case Transport::NvLink:
+                profile.insert("transport", "nvlink");
                 break;
         }
 

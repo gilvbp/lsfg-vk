@@ -81,6 +81,7 @@ namespace vk {
         PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets;
         PFN_vkCmdDispatch CmdDispatch;
         PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+        PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
         PFN_vkQueueSubmit QueueSubmit;
         PFN_vkAllocateDescriptorSets AllocateDescriptorSets;
         PFN_vkFreeDescriptorSets FreeDescriptorSets;
@@ -223,6 +224,10 @@ namespace vk {
         /// get the compute queue
         /// @return the compute queue handle
         [[nodiscard]] const auto& queue() const { return this->computeQueue; }
+
+        /// get the family of the compute queue
+        /// @return the queue family index
+        [[nodiscard]] uint32_t queueFamily() const { return this->queueFamilyIdx; }
 
         /// check if fp16 is supported
         /// @return true if fp16 is supported

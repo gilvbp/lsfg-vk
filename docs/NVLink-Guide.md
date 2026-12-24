@@ -1,0 +1,126 @@
+# NVLink Transport Guide
+
+With two NVIDIA cards joined by an NVLink bridge, lsfg-vk can generate frames on
+the second card without sending them through system memory. This is a feature of
+this fork and is unrelated to the official lsfg-vk releases.
+
+It also solves a compatibility problem: on the system used for development, the
+dma-buf transport fails with `no common memory type between imported dma-buf and
+image requirements`, because one GeForce card refuses to import memory exported by
+the other.
+
+## Requirements
+
+- Two NVIDIA GPUs with an active bridge (`nvidia-smi nvlink --status`).
+- `libcuda.so.1` and `libnvidia-ml.so.1`, both part of the driver. The CUDA toolkit
+  is only needed for building, for `cuda.h` and `nvml.h`.
+- An original `Lossless.dll` from Lossless Scaling.
+
+## Configuration
+
+```toml
+version = 2
+
+[global]
+dll = "/path/to/Lossless Scaling/Lossless.dll"
+allow_fp16 = true
+
+[[profile]]
+name = "nvlink"
+active_in = "Game.exe"
+multiplier = 2
+flow_scale = 0.5
+gpu = "0000:83:00.0"   # the card that generates frames
+transport = "nvlink"
+```
+
+- `gpu` accepts the hexadecimal address printed by `nvidia-smi` and `lspci -D`.
+  Two identical cards share their name, so the address is the only way to tell them
+  apart. The short form is **decimal**: `0000:83:00.0` equals `131:0.0`.
+- `transport` accepts `auto` (default: NVLink if available, otherwise dma-buf),
+  `nvlink` (fail if NVLink cannot be used) and `dmabuf`.
+
+The game has to render on the other card, normally the one driving the monitor.
+
+## Trying a build without installing it
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ \
+    -DLSFGVK_LAYER_LIBRARY_PATH="$PWD/build/lsfg-vk-layer/liblsfg-vk-layer.so"
+cmake --build build
+```
+
+Steam launch options, all in one line:
+
+```
+LSFGVK_CONFIG=/path/to/nvlink.toml VK_IMPLICIT_LAYER_PATH=/path/to/lsfg-vk/build/lsfg-vk-layer PRESSURE_VESSEL_FILESYSTEMS_RO=/path/to/lsfg-vk %command%
+```
+
+`VK_IMPLICIT_LAYER_PATH` replaces the default search path. An installed lsfg-vk is
+therefore not loaded a second time, but other implicit layers, such as MangoHud
+and the Steam overlay, are not loaded either. `PRESSURE_VESSEL_FILESYSTEMS_RO`
+is only needed when the build is outside of your home directory. The configuration
+file must be readable inside of the container as well.
+
+## Checking that it works
+
+The layer prints the route when it starts and the counters when a swapchain ends:
+
+```
+lsfg-vk: using the nvlink transport (0000:41:00.0 <-> 0000:83:00.0, confirmed by the NVLink counters)
+lsfg-vk: nvlink: 297 frames, sent 1.02 of 1.02 GiB and returned 2.04 of 2.04 GiB over NVLink: confirmed
+```
+
+The counters are global per GPU, so traffic of other processes is included.
+
+`lsfg-vk-cli nvlink` runs the real frame generation on one card and then across the
+bridge, compares every generated frame byte by byte, and measures both:
+
+```bash
+build/lsfg-vk-cli/lsfg-vk-cli nvlink -d "/path/to/Lossless.dll" -a \
+    -r 0000:41:00.0 -g 0000:83:00.0 -w 3840 -h 2160 -m 3 -f 0.5
+```
+
+## How it works
+
+Both cards own a complete set of images and a timeline semaphore, exported as
+`OPAQUE_FD` to CUDA on the same card only. No memory is imported across Vulkan
+devices. The timelines count identically on both sides:
+
+1. The game captures a frame and signals `n`.
+2. CUDA copies it to the other card and signals `n` there.
+3. The unmodified backend, in same-device mode, signals `n + 1 + i` per frame.
+4. CUDA copies each frame back as soon as it is ready and signals the same value.
+
+**Frames land in native CUDA memory first.** A peer copy between two allocations
+exported by Vulkan succeeds, but silently uses PCIe at about 8 GB/s. NVLink is only
+used when one end is native CUDA memory, at about 52 GB/s. The additional local
+copy costs about 0.1 ms in 4K.
+
+## Measurements
+
+Two RTX 3090, driver 621.73.07, `flow_scale` 0.5, half precision, no game running.
+Mean time from the captured frame to the last generated frame, rendering on
+`41:00.0` and generating on `83:00.0`:
+
+| Case | One GPU | Two GPUs | Added |
+| --- | ---: | ---: | ---: |
+| 1080p, multiplier 2 | 0.86 ms | 1.36 ms | 0.50 ms |
+| 1440p, multiplier 2 | 0.96 ms | 1.75 ms | 0.79 ms |
+| 1440p, multiplier 3 | 1.53 ms | 2.63 ms | 1.10 ms |
+| 4K, multiplier 2 | 1.34 ms | 2.91 ms | 1.57 ms |
+| 4K, multiplier 3 | 2.27 ms | 4.05 ms | 1.77 ms |
+| 4K, multiplier 3, HDR | 2.40 ms | 6.29 ms | 3.90 ms |
+
+The opposite direction differs by less than 0.15 ms. Each value comes from a run of
+two seconds with one frame in flight.
+
+A second card never lowers this latency. It helps when the game saturates its own
+card and frame generation competes with it for GPU time.
+
+## Limits
+
+- Tested with vkcube on Wayland, directly and inside of the Steam sniper container.
+  **Not yet tested with a real game**, 32-bit applications, VRR or gamescope.
+- Presentation stays on the card that renders.
+- Both cards hold a CUDA context for the lifetime of the process.

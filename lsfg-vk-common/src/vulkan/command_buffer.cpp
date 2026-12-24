@@ -193,6 +193,49 @@ void CommandBuffer::copyBufferToImage(const vk::Vulkan& vk,
     );
 }
 
+void CommandBuffer::copyImageToBuffer(const vk::Vulkan& vk,
+        const vk::Barrier& preBarrier,
+        const vk::Image& image, const vk::Buffer& buffer,
+        const vk::Barrier& postBarrier) const {
+    vk.df().CmdPipelineBarrier(*this->commandBuffer,
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0,
+        0, VK_NULL_HANDLE,
+        0, VK_NULL_HANDLE,
+        1, &preBarrier
+    );
+
+    const VkBufferImageCopy region{
+        .imageSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .layerCount = 1
+        },
+        .imageExtent = {
+            .width = image.getExtent().width,
+            .height = image.getExtent().height,
+            .depth = 1
+        }
+    };
+    vk.df().CmdCopyImageToBuffer(*this->commandBuffer,
+        image.handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        buffer.handle(), 1, &region
+    );
+
+    const VkMemoryBarrier hostBarrier{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT
+    };
+    vk.df().CmdPipelineBarrier(*this->commandBuffer,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+        0,
+        1, &hostBarrier,
+        0, VK_NULL_HANDLE,
+        1, &postBarrier
+    );
+}
+
 void CommandBuffer::end(const vk::Vulkan& vk) const {
     auto res = vk.df().EndCommandBuffer(*this->commandBuffer);
     if (res != VK_SUCCESS)

@@ -25,6 +25,16 @@ namespace ls {
         None
     };
 
+    /// how frames travel between two gpus
+    enum class Transport : uint8_t {
+        /// nvlink if available, otherwise dma-buf
+        Auto,
+        /// linear dma-buf images over pcie
+        DmaBuf,
+        /// cuda peer copies over an nvlink bridge
+        NvLink
+    };
+
     /// game profile configuration
     struct GameConf {
         /// name of the profile
@@ -41,6 +51,8 @@ namespace ls {
         bool performance_mode{false};
         /// pacing method
         Pacing pacing{Pacing::None};
+        /// transport between gpus, only relevant with a second gpu
+        Transport transport{Transport::Auto};
     };
 
     /// parsed configuration file

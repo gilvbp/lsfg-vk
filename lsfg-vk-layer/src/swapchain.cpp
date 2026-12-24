@@ -10,6 +10,7 @@
 #include "lsfg-vk-common/vulkan/image.hpp"
 #include "lsfg-vk-common/vulkan/semaphore.hpp"
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
+#include "lsfg-vk-nvlink/bridge.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -52,6 +54,33 @@ namespace {
                 .layerCount = 1
             }
         };
+    }
+
+    /// move an image between the queue family of the layer and an external user
+    VkImageMemoryBarrier ownershipHelper(VkImageMemoryBarrier barrier,
+            uint32_t srcFamily, uint32_t dstFamily) {
+        barrier.srcQueueFamilyIndex = srcFamily;
+        barrier.dstQueueFamilyIndex = dstFamily;
+        return barrier;
+    }
+
+    /// decide whether frames of a cross-device context travel over nvlink
+    bool selectNvlink(const vk::Vulkan& vk, const backend::Instance& backend,
+            ls::Transport transport) {
+        if (transport == ls::Transport::DmaBuf)
+            return false;
+
+        const auto probe = nvlink::probe(vk, backend.vulkan());
+        if (probe.usable) {
+            std::cerr << "lsfg-vk: using the nvlink transport (" << probe.detail << ")\n";
+            return true;
+        }
+        if (transport == ls::Transport::NvLink) // explicitly requested, no silent fallback
+            throw ls::error("the nvlink transport is not available: " + probe.detail);
+
+        std::cerr << "lsfg-vk: using the dma-buf transport, nvlink is not available: "
+            << probe.detail << '\n';
+        return false;
     }
 
     /// import a sync fd into a binary semaphore as a temporary payload.
@@ -146,15 +175,21 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
     // per-context transport matrix decision: THIS context's game device uuid
     // decides the mode (multi-device processes wrap every device separately)
     const auto gameUuid = vk.deviceUUID();
-    const bool crossDevice = gameUuid != backend.selectedDeviceUUID();
+    const bool otherDevice = gameUuid != backend.selectedDeviceUUID();
 
     // dual-gpu mode info lines (grep gates for the e2e matrix runner)
-    if (crossDevice)
+    if (otherDevice)
         std::cerr << "lsfg-vk: processing on '" << uuidToHex(backend.selectedDeviceUUID())
             << "' (game on '" << gameDeviceName << "')\n";
     else
         std::cerr << "lsfg-vk: frame generation on the game's own device '"
             << gameDeviceName << "'\n";
+
+    // with nvlink both devices keep their own optimal-tiled images and nothing is
+    // imported across devices, so everything below follows the same-device path
+    const bool useNvlink = otherDevice
+        && selectNvlink(vk, backend, this->profile.transport);
+    const bool crossDevice = otherDevice && !useNvlink;
 
     // negotiate the exchange layout for cross-device contexts.
     // SANCTIONED SIMPLIFICATION: the layer only holds a vk::Vulkan wrapper for
@@ -287,6 +322,27 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
     this->syncSemaphore.emplace(vk, 0, std::nullopt, &syncFd);
     if (syncFd >= 0) exportedFds.push_back(syncFd);
 
+    // give the game's images to the bridge and hand the processing device's
+    // twins to the backend instead. both lists have the same order
+    if (useNvlink) {
+        nvlink::GameExports exports{ .syncFd = syncFd };
+        for (const auto& image : this->sourceImages)
+            exports.imageSizes.push_back(image.getAllocationSize());
+        for (const auto& image : this->destinationImages)
+            exports.imageSizes.push_back(image.getAllocationSize());
+        exports.imageFds.assign(exportedFds.begin(), exportedFds.end() - 1);
+
+        try {
+            this->bridge = std::make_unique<nvlink::Bridge>(
+                vk, backend.vulkan(), extent, format, exports);
+            auto workerFds = this->bridge->exportWorkerFds();
+            std::swap(exportedFds, workerFds);
+            for (const int fd : workerFds) close(fd);
+        } catch (const std::exception& e) {
+            throw ls::error("failed to create the nvlink bridge", e);
+        }
+    }
+
     // hand the descriptors to the backend via duplicated fds: the exported
     // originals stay layer-owned until openContext reports success, so any
     // throw closes each exported fd exactly once and can never double-close
@@ -324,7 +380,8 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
     try {
         this->ctx = ls::owned_ptr<ls::R<backend::Context>>(
             new ls::R<backend::Context>(backend.openContext(
-                sourceDescs, destDescs, gameUuid, negotiatedModifier,
+                sourceDescs, destDescs,
+                useNvlink ? backend.selectedDeviceUUID() : gameUuid, negotiatedModifier,
                 backendSyncFd, extent.width, extent.height,
                 hdr, 1.0F / this->profile.flow_scale, this->profile.performance_mode
             )),
@@ -408,6 +465,36 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
     const auto& cmdbuf = *this->renderCommandBuffer;
     cmdbuf.begin(vk);
 
+    std::vector<vk::Barrier> captureDone{
+        barrierHelper(swapchainImage,
+            VK_ACCESS_TRANSFER_READ_BIT,
+            VK_ACCESS_MEMORY_READ_BIT,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        )
+    };
+    if (this->bridge) {
+        captureDone.push_back(ownershipHelper(
+            barrierHelper(sourceImage.handle(),
+                VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_ACCESS_NONE,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_GENERAL
+            ), vk.queueFamily(), VK_QUEUE_FAMILY_EXTERNAL));
+
+        // cuda writes the destinations before vulkan ever touches them. done here
+        // because the queue is not ours to use during swapchain creation
+        if (!this->fidx)
+            for (const auto& image : this->destinationImages)
+                captureDone.push_back(ownershipHelper(
+                    barrierHelper(image.handle(),
+                        VK_ACCESS_NONE,
+                        VK_ACCESS_NONE,
+                        VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_GENERAL
+                    ), vk.queueFamily(), VK_QUEUE_FAMILY_EXTERNAL));
+    }
+
     cmdbuf.blitImage(vk,
         {
             barrierHelper(swapchainImage,
@@ -425,14 +512,7 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         },
         { swapchainImage, sourceImage.handle() },
         sourceImage.getExtent(),
-        {
-            barrierHelper(swapchainImage,
-                VK_ACCESS_TRANSFER_READ_BIT,
-                VK_ACCESS_MEMORY_READ_BIT,
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-            ),
-        }
+        captureDone
     );
 
     if (this->crossDevice) {
@@ -478,8 +558,17 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         cmdbuf.end(vk);
         cmdbuf.submit(vk,
             semaphores, VK_NULL_HANDLE, 0,
-            {}, this->syncSemaphore->handle(), this->idx++
+            {}, this->syncSemaphore->handle(), this->idx
         );
+
+        if (this->bridge) {
+            try {
+                this->bridge->transfer(this->fidx % 2, this->idx);
+            } catch (const std::exception& e) {
+                throw ls::error("failed to exchange frames over nvlink", e);
+            }
+        }
+        this->idx++;
     }
 
     FdJanitor janitor{doneFds};
@@ -505,14 +594,36 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         auto& cmdbuf = pass.commandBuffer;
         cmdbuf.begin(vk);
 
+        auto destinationReady = barrierHelper(destinationImage.handle(),
+            VK_ACCESS_NONE,
+            VK_ACCESS_TRANSFER_READ_BIT,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+        );
+        std::vector<vk::Barrier> copyDone{
+            barrierHelper(aquiredSwapchainImage,
+                VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_ACCESS_MEMORY_READ_BIT,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+            )
+        };
+        if (this->bridge) { // take the image from cuda and give it back afterwards
+            destinationReady.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            destinationReady = ownershipHelper(destinationReady,
+                VK_QUEUE_FAMILY_EXTERNAL, vk.queueFamily());
+            copyDone.push_back(ownershipHelper(
+                barrierHelper(destinationImage.handle(),
+                    VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_ACCESS_NONE,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_IMAGE_LAYOUT_GENERAL
+                ), vk.queueFamily(), VK_QUEUE_FAMILY_EXTERNAL));
+        }
+
         cmdbuf.blitImage(vk,
             {
-                barrierHelper(destinationImage.handle(),
-                    VK_ACCESS_NONE,
-                    VK_ACCESS_TRANSFER_READ_BIT,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-                ),
+                destinationReady,
                 barrierHelper(aquiredSwapchainImage,
                     VK_ACCESS_NONE,
                     VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -522,14 +633,7 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
             },
             { destinationImage.handle(), aquiredSwapchainImage },
             destinationImage.getExtent(),
-            {
-                barrierHelper(aquiredSwapchainImage,
-                    VK_ACCESS_TRANSFER_WRITE_BIT,
-                    VK_ACCESS_MEMORY_READ_BIT,
-                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-                ),
-            }
+            copyDone
         );
 
         std::vector<VkSemaphore> waitSemaphores{ pass.acquireSemaphore.handle() };

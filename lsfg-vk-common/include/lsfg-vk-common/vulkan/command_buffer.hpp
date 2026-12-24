@@ -70,6 +70,17 @@ namespace vk {
         void copyBufferToImage(const vk::Vulkan& vk,
             const vk::Buffer& buffer, const vk::Image& image) const;
 
+        /// copy image to buffer, for reading results back
+        /// @param vk the vulkan instance
+        /// @param preBarrier barrier moving the image to TRANSFER_SRC_OPTIMAL
+        /// @param image the source image
+        /// @param buffer the destination buffer
+        /// @param postBarrier barrier to apply after the copy
+        void copyImageToBuffer(const vk::Vulkan& vk,
+            const vk::Barrier& preBarrier,
+            const vk::Image& image, const vk::Buffer& buffer,
+            const vk::Barrier& postBarrier) const;
+
         /// end recording commands
         /// @param vk the vulkan instance
         /// @throws ls::vulkan_error on failure

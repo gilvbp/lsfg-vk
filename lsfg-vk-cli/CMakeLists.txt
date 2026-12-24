@@ -1,6 +1,7 @@
 set(CLI_SOURCES
     "src/tools/benchmark.cpp"
     "src/tools/debug.cpp"
+    "src/tools/nvlink.cpp"
     "src/tools/validate.cpp"
     "src/main.cpp")
 
@@ -8,7 +9,8 @@ add_executable(lsfg-vk-cli ${CLI_SOURCES})
 
 target_link_libraries(lsfg-vk-cli
     PUBLIC lsfg-vk-common
-    PUBLIC lsfg-vk-backend)
+    PUBLIC lsfg-vk-backend
+    PUBLIC lsfg-vk-nvlink)
 
 target_compile_options(lsfg-vk-cli PRIVATE
     -Wno-unknown-warning-option

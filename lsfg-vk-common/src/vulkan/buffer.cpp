@@ -97,3 +97,19 @@ Buffer::Buffer(const vk::Vulkan& vk, const void* data, size_t size, VkBufferUsag
         size(size) {
     copyDataToBuffer(vk, *this->memory, data, size);
 }
+
+void Buffer::read(const vk::Vulkan& vk, void* data) const {
+    void* buf{};
+
+    auto res = vk.df().MapMemory(vk.dev(), *this->memory, 0, this->size, 0, &buf);
+    if (res != VK_SUCCESS)
+        throw ls::vulkan_error(res, "vkMapMemory() failed");
+
+    std::copy_n(
+        reinterpret_cast<const uint8_t*>(buf),
+        this->size,
+        reinterpret_cast<uint8_t*>(data)
+    );
+
+    vk.df().UnmapMemory(vk.dev(), *this->memory);
+}

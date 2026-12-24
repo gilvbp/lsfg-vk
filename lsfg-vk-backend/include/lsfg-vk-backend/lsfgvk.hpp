@@ -17,6 +17,8 @@
 
 #include "lsfg-vk-common/vulkan/exchange.hpp"
 
+namespace vk { class Vulkan; }
+
 namespace lsfgvk::backend {
 
     /// sentinel DRM modifier meaning "import as legacy OPAQUE_FD external memory".
@@ -245,6 +247,16 @@ namespace lsfgvk::backend {
         /// @return The 16-byte device UUID.
         ///
         [[nodiscard]] std::array<uint8_t, 16> selectedDeviceUUID() const;
+
+        ///
+        /// Get the Vulkan device used for frame generation.
+        ///
+        /// Lets a transport allocate the exchanged images on the processing device
+        /// itself, so that a context can run in same-device mode.
+        ///
+        /// @return Vulkan device, valid for the lifetime of this instance.
+        ///
+        [[nodiscard]] const vk::Vulkan& vulkan() const;
 
         ///
         /// Check whether the selected physical device supports dma-buf

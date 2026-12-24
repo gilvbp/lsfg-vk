@@ -7,7 +7,8 @@ add_library(lsfg-vk-layer SHARED ${LAYER_SOURCES})
 
 target_link_libraries(lsfg-vk-layer
     PUBLIC lsfg-vk-common
-    PUBLIC lsfg-vk-backend)
+    PUBLIC lsfg-vk-backend
+    PUBLIC lsfg-vk-nvlink)
 
 target_compile_options(lsfg-vk-layer PRIVATE
     -Wno-unknown-warning-option

@@ -6,6 +6,9 @@ below was captured on the development rig used to build this feature:
 an Intel Arrow Lake iGPU plus two AMD Radeon cards (RX 9070 XT and
 RX 9060 XT), all running Mesa RADV/ANV drivers.
 
+>[!TIP]
+> For two NVIDIA cards with an NVLink bridge, see the [NVLink Transport Guide](NVLink-Guide.md).
+
 ## How it works
 
 When the `gpu` option names a device other than the one your game renders

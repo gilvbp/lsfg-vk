@@ -1,4 +1,7 @@
 # lsfg-vk
+>[!NOTE]
+> This branch adds an [NVLink transport](docs/NVLink-Guide.md) on top of the dual-GPU work of [charlesarcher/lsfg-vk](https://github.com/charlesarcher/lsfg-vk/tree/feat/dual-gpu). It is an unofficial fork, licensed under GPL-3.0-or-later like its base.
+
 **Lossless Scaling** is a Windows-exclusive program featuring various algorithms for scaling and interpolating programs.
 
 **lsfg-vk** is a Vulkan layer that hooks into Vulkan applications and generates additional frames using Lossless Scaling's frame generation algorithm.

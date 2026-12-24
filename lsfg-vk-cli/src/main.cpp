@@ -2,6 +2,7 @@
 
 #include "tools/benchmark.hpp"
 #include "tools/debug.hpp"
+#include "tools/nvlink.hpp"
 #include "tools/validate.hpp"
 
 #include <array>
@@ -30,6 +31,7 @@ COMMANDS:
     validate    Validate a configuration file
     benchmark   Run a benchmark
     debug       Run lsfg-vk on a set of images
+    nvlink      Compare and time frame generation on a second GPU over NVLink
 
 SUBCOMMAND OPTIONS:
 
@@ -51,7 +53,13 @@ SUBCOMMAND OPTIONS:
 
     debug
         -r, --render-gpu <STRING>       GPU for the frame source/exporter side
-        <folder>                        Path to the debug frames)" << '\n';
+        <folder>                        Path to the debug frames
+
+    nvlink (also accepts the benchmark options)
+        -r, --render-gpu <STRING>       GPU that renders, by name, ID or PCI address
+        -g, --gpu <STRING>              GPU that generates frames
+        -H, --hdr                       Use RGBA16F instead of RGBA8
+        -n, --frames <INT>              Frames compared byte by byte, 0 to skip)" << '\n';
     }
 
     /// parse the validate command options
@@ -146,6 +154,56 @@ SUBCOMMAND OPTIONS:
         std::exit(benchmark::run(opts));
     }
 
+    /// parse the nvlink command options
+    [[noreturn]] void on_nvlink(int argc, char** argv) {
+        nvlink::Options opts{};
+
+        const std::array<option, 13> GETOPT {{
+            { "dll",              required_argument, nullptr, 'd' },
+            { "allow-fp16",       no_argument,       nullptr, 'a' },
+            { "width",            required_argument, nullptr, 'w' },
+            { "height",           required_argument, nullptr, 'h' },
+            { "flow",             required_argument, nullptr, 'f' },
+            { "multiplier",       required_argument, nullptr, 'm' },
+            { "performance-mode",       no_argument, nullptr, 'p' },
+            { "gpu",              required_argument, nullptr, 'g' },
+            { "render-gpu",       required_argument, nullptr, 'r' },
+            { "duration",         required_argument, nullptr, 't' },
+            { "hdr",                    no_argument, nullptr, 'H' },
+            { "frames",           required_argument, nullptr, 'n' },
+            { nullptr,                  no_argument, nullptr,  0  }
+        }};
+
+        int c{0};
+        while ((c = getopt_long(argc, argv, "d:aw:h:f:m:pg:r:t:Hn:", GETOPT.data(), nullptr)) != -1) {
+            switch (c) {
+                case 'd': opts.dll.emplace(optarg); break;
+                case 'a': opts.allow_fp16 = true; break;
+                case 'w': opts.width = std::stoi(optarg); break;
+                case 'h': opts.height = std::stoi(optarg); break;
+                case 'f': opts.flow = std::stof(optarg); break;
+                case 'm': opts.multiplier = std::stoi(optarg); break;
+                case 'p': opts.performance_mode = true; break;
+                case 'g': opts.gpu = optarg; break;
+                case 'r': opts.render_gpu = optarg; break;
+                case 't': opts.duration = std::stoi(optarg); break;
+                case 'H': opts.hdr = true; break;
+                case 'n': opts.frames = std::stoi(optarg); break;
+                case '?':
+                default:
+                    usage(*argv);
+                    std::exit(EXIT_FAILURE);
+            }
+        }
+
+        if (optind < argc || opts.gpu.empty() || opts.render_gpu.empty()) {
+            usage(*argv);
+            std::exit(EXIT_FAILURE);
+        }
+
+        std::exit(nvlink::run(opts));
+    }
+
     /// parse the debug command options
     [[noreturn]] void on_debug(int argc, char** argv) {
         debug::Options opts{};
@@ -224,6 +282,8 @@ int main(int argc, char** argv) {
         on_benchmark(argc - 1, argv + 1);
     else if (command == "debug")
         on_debug(argc - 1, argv + 1);
+    else if (command == "nvlink")
+        on_nvlink(argc - 1, argv + 1);
 
     usage(*argv);
     return EXIT_FAILURE;

@@ -5,6 +5,7 @@
 #include "swapchain.hpp"
 #include "lsfg-vk-common/configuration/detection.hpp"
 #include "lsfg-vk-common/helpers/errors.hpp"
+#include "lsfg-vk-common/helpers/gpu_selector.hpp"
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
 
 #include <algorithm>
@@ -120,9 +121,7 @@ namespace {
     /// check whether a probed device matches a configured gpu selector
     /// (device name | "0xVVVV:0xDDDD" | pci bus id, as documented for the gpu option)
     bool matchesSelector(const DeviceProbe& dev, const std::string& gpu) {
-        return dev.name == gpu
-            || dev.ids == gpu
-            || (dev.pci.has_value() && *dev.pci == gpu);
+        return ls::matchesGpu(gpu, dev.name, dev.ids, dev.pci);
     }
 }
 
@@ -340,9 +339,7 @@ void Root::createSwapchainContext(const vk::Vulkan& vk,
                             && (!game.pci.has_value()
                                 || (pci.has_value() && *pci == *game.pci));
 
-                    return (deviceName == *gpu)
-                        || (ids.first + ":" + ids.second == *gpu)
-                        || (pci && *pci == *gpu);
+                    return ls::matchesGpu(*gpu, deviceName, ids.first + ":" + ids.second, pci);
                 },
                 dll, global.allow_fp16, gpuConfigured
             );

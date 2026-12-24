@@ -9,6 +9,7 @@ option(LSFGVK_BUILD_CLI          "Build the command line interface"  ON)
 option(LSFGVK_INSTALL_DEVELOP    "Install development libraries and headers"      OFF)
 option(LSFGVK_INSTALL_XDG_FILES  "Install the application icon and desktop files" OFF)
 set(LSFGVK_LAYER_LIBRARY_PATH liblsfg-vk-layer.so CACHE STRING "Change where Vulkan searches for the layer library")
+option(LSFGVK_NVLINK            "Build the NVLink transport if cuda.h is available" ON)
 option(LSFGVK_TESTING_RENDERDOC  "Enable RenderDoc integration for testing purposes" OFF)
 # === READ HERE FOR BUILD OPTIONS ===
 
@@ -49,6 +50,7 @@ endif()
 
 add_subdirectory(lsfg-vk-common)
 add_subdirectory(lsfg-vk-backend)
+add_subdirectory(lsfg-vk-nvlink)
 if(LSFGVK_BUILD_VK_LAYER)
     add_subdirectory(lsfg-vk-layer)
 endif()
