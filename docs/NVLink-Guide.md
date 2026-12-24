@@ -97,6 +97,24 @@ exported by Vulkan succeeds, but silently uses PCIe at about 8 GB/s. NVLink is o
 used when one end is native CUDA memory, at about 52 GB/s. The additional local
 copy costs about 0.1 ms in 4K.
 
+**The layer reserves its own queue.** A queue stands still while it waits for a
+generated frame. On the queue of the game that would hold back the game as well, and
+both cards would take turns instead of working at the same time. Games that already
+use every graphics queue share theirs.
+
+**The second card is kept awake.** Generation takes a few milliseconds per frame,
+which the driver sees as an idle card: it lowers the clocks, and generation takes
+several times longer. While frames arrive, and for half a second afterwards, the layer
+clears 64 MiB of memory every 0.1 ms. No clock or power setting is changed. In 4K with
+multiplier 2 and about 30 frames per second, on the second card:
+
+| | Mean | P99 | Power |
+| --- | ---: | ---: | ---: |
+| Without | 6.3 to 7.3 ms | 12.7 to 13.3 ms | 65 to 145 W |
+| With | 3.3 ms | 3.6 ms | 215 to 265 W |
+
+Set `LSFGVK_NO_KEEP_AWAKE=1` to save that power instead.
+
 ## Measurements
 
 Two RTX 3090, driver 621.73.07, `flow_scale` 0.5, half precision, no game running.
@@ -113,7 +131,7 @@ Mean time from the captured frame to the last generated frame, rendering on
 | 4K, multiplier 3, HDR | 2.40 ms | 6.29 ms | 3.90 ms |
 
 The opposite direction differs by less than 0.15 ms. Each value comes from a run of
-two seconds with one frame in flight.
+two seconds with one frame in flight, without a pause between frames.
 
 A second card never lowers this latency. It helps when the game saturates its own
 card and frame generation competes with it for GPU time.
@@ -121,6 +139,7 @@ card and frame generation competes with it for GPU time.
 ## Limits
 
 - Tested with vkcube on Wayland, directly and inside of the Steam sniper container.
-  **Not yet tested with a real game**, 32-bit applications, VRR or gamescope.
+  Cyberpunk 2077 ran through Proton in 4K for a few minutes at a time.
+  **Not yet tested** with 32-bit applications, gamescope or long sessions.
 - Presentation stays on the card that renders.
 - Both cards hold a CUDA context for the lifetime of the process.

@@ -41,7 +41,9 @@ Usage Bridge::usage() const { return {}; }
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <iostream>
@@ -362,6 +364,85 @@ Probe nvlink::probe(const vk::Vulkan& game, const vk::Vulkan& worker) {
     return cache.emplace(key, std::move(result)).first->second;
 }
 
+namespace {
+    /// keeps the clocks of a gpu up while frames are being generated.
+    /// generation takes a few milliseconds of every frame, which the driver sees as
+    /// an idle gpu: it lowers the clocks until those milliseconds have become many.
+    /// clearing some memory in between makes it look busy. clocks follow the share of
+    /// time spent on it: smaller or rarer clears were measured to not be enough
+    class KeepAwake {
+    public:
+        explicit KeepAwake(const Board& board) : board(board), stream(board) {
+            const Current current(board.ctx);
+            cuda().check(cuda().cuMemAlloc(&this->memory, SIZE), "cuMemAlloc()");
+            this->thread = std::thread([this]() { this->run(); });
+        }
+        ~KeepAwake() {
+            {
+                const std::scoped_lock lock(this->mutex);
+                this->stop = true;
+            }
+            this->wake.notify_one();
+            this->thread.join();
+            if (cuda().cuCtxPushCurrent(this->board.ctx) != CUDA_SUCCESS) return;
+            cuda().cuMemFree(this->memory);
+            CUcontext old{};
+            cuda().cuCtxPopCurrent(&old);
+        }
+        KeepAwake(const KeepAwake&) = delete;
+        KeepAwake& operator=(const KeepAwake&) = delete;
+        KeepAwake(KeepAwake&&) = delete;
+        KeepAwake& operator=(KeepAwake&&) = delete;
+
+        /// a frame is on its way, stay awake for the next ones
+        void touch() {
+            {
+                const std::scoped_lock lock(this->mutex);
+                this->until = Clock::now() + LINGER;
+            }
+            this->wake.notify_one();
+        }
+    private:
+        using Clock = std::chrono::steady_clock;
+
+        static constexpr size_t SIZE{64ULL << 20};
+        static constexpr auto PERIOD = std::chrono::microseconds(100);
+        static constexpr auto LINGER = std::chrono::milliseconds(500); // paused or minimized games
+
+        void run() noexcept {
+            const auto& cu = cuda();
+            if (cu.cuCtxPushCurrent(this->board.ctx) != CUDA_SUCCESS) return;
+
+            std::unique_lock lock(this->mutex);
+            while (!this->stop) {
+                if (Clock::now() >= this->until) {
+                    this->wake.wait(lock);
+                    continue;
+                }
+
+                lock.unlock();
+                // clocks are a matter of speed only, so give up quietly
+                const bool failed =
+                    cu.cuMemsetD8Async(this->memory, 0, SIZE, this->stream.handle) != CUDA_SUCCESS
+                    || cu.cuStreamSynchronize(this->stream.handle) != CUDA_SUCCESS;
+                std::this_thread::sleep_for(PERIOD);
+                lock.lock();
+                if (failed) break;
+            }
+        }
+
+        const Board& board; // NOLINT (reference member)
+        Stream stream;
+        CUdeviceptr memory{};
+
+        std::mutex mutex;
+        std::condition_variable wake;
+        Clock::time_point until;
+        bool stop{false};
+        std::thread thread;
+    };
+}
+
 class Bridge::Impl {
 public:
     Impl(const vk::Vulkan& gameVk, const vk::Vulkan& workerVk,
@@ -421,6 +502,10 @@ public:
         cmdbuf.end(workerVk);
         cmdbuf.submit(workerVk); // wait for completion
 
+        const char* sleepy = std::getenv("LSFGVK_NO_KEEP_AWAKE");
+        if (!sleepy || std::string(sleepy) != "1")
+            this->awake.emplace(this->worker.board);
+
         this->gameStart = readCounters(this->game.board.pci);
         this->workerStart = readCounters(this->worker.board.pci);
     }
@@ -446,6 +531,7 @@ public:
         // whoever waits for the values that will never be signaled
         this->captured = value;
         this->frames++;
+        if (this->awake) this->awake->touch();
 
         {
             const Current current(this->game.board.ctx);
@@ -594,6 +680,7 @@ private:
     std::deque<Fd> workerFds;
     std::deque<Staging> staging; // the source, then every destination
     std::deque<Event> crossed; // peer copy into the matching staging buffer finished
+    std::optional<KeepAwake> awake;
 
     uint64_t captured{};
     uint64_t frames{};

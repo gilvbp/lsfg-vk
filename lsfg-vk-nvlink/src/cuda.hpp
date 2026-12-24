@@ -18,7 +18,7 @@
     X(cuDevicePrimaryCtxRetain) X(cuCtxPushCurrent) X(cuCtxPopCurrent) \
     X(cuStreamCreate) X(cuStreamDestroy) X(cuStreamQuery) X(cuStreamSynchronize) \
     X(cuStreamWaitEvent) X(cuEventCreate) X(cuEventDestroy) X(cuEventRecord) \
-    X(cuMemAlloc) X(cuMemFree) X(cuMemcpy3DPeerAsync) X(cuMemcpy2DAsync) \
+    X(cuMemAlloc) X(cuMemFree) X(cuMemsetD8Async) X(cuMemcpy3DPeerAsync) X(cuMemcpy2DAsync) \
     X(cuImportExternalMemory) X(cuDestroyExternalMemory) \
     X(cuExternalMemoryGetMappedMipmappedArray) \
     X(cuMipmappedArrayGetLevel) X(cuMipmappedArrayDestroy) \
