@@ -42,7 +42,8 @@ namespace lsfgvk::layer {
         /// @param physdev the game physical device the logical device is created from
         /// @param createInfo original create info
         /// @param finish function to call after modification
-        void modifyDeviceCreateInfo(const vk::VulkanInstanceFuncs& funcs, VkPhysicalDevice physdev,
+        /// @return index of the queue reserved for the layer, 0 if it shares the first one
+        uint32_t modifyDeviceCreateInfo(const vk::VulkanInstanceFuncs& funcs, VkPhysicalDevice physdev,
             VkDeviceCreateInfo& createInfo, const std::function<void(void)>& finish) const;
 
         /// modify swapchain create info

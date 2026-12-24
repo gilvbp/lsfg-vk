@@ -118,6 +118,46 @@ namespace {
         return probe;
     }
 
+    /// adds a queue for the layer to a device create info. a queue stands still while
+    /// it waits for a generated frame, and the game must not stand still with it
+    struct QueueReservation {
+        std::vector<VkDeviceQueueCreateInfo> infos;
+        std::vector<float> priorities;
+        uint32_t index{0}; //!< 0 if there is no queue left to reserve
+
+        QueueReservation(const vk::VulkanInstanceFuncs& funcs, VkPhysicalDevice physdev,
+                VkDeviceCreateInfo& createInfo) {
+            const uint32_t family = vk::findQueueFamily(funcs, physdev, true);
+
+            uint32_t count{};
+            funcs.GetPhysicalDeviceQueueFamilyProperties(physdev, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            funcs.GetPhysicalDeviceQueueFamilyProperties(physdev, &count, families.data());
+
+            this->infos.resize(createInfo.queueCreateInfoCount);
+            std::copy_n(createInfo.pQueueCreateInfos, this->infos.size(), this->infos.data());
+            for (auto& info : this->infos) {
+                if (info.queueFamilyIndex != family || info.flags != 0
+                        || info.queueCount >= families.at(family).queueCount)
+                    continue;
+
+                this->priorities.resize(info.queueCount);
+                std::copy_n(info.pQueuePriorities, info.queueCount, this->priorities.data());
+                this->priorities.push_back(1.0F);
+
+                this->index = info.queueCount++;
+                info.pQueuePriorities = this->priorities.data();
+                createInfo.pQueueCreateInfos = this->infos.data();
+                return;
+            }
+        }
+        ~QueueReservation() = default;
+        QueueReservation(const QueueReservation&) = delete;
+        QueueReservation& operator=(const QueueReservation&) = delete;
+        QueueReservation(QueueReservation&&) = delete;
+        QueueReservation& operator=(QueueReservation&&) = delete;
+    };
+
     /// check whether a probed device matches a configured gpu selector
     /// (device name | "0xVVVV:0xDDDD" | pci bus id, as documented for the gpu option)
     bool matchesSelector(const DeviceProbe& dev, const std::string& gpu) {
@@ -192,10 +232,10 @@ void Root::modifyInstanceCreateInfo(VkInstanceCreateInfo& createInfo,
     finish();
 }
 
-void Root::modifyDeviceCreateInfo(const vk::VulkanInstanceFuncs& funcs, VkPhysicalDevice physdev,
+uint32_t Root::modifyDeviceCreateInfo(const vk::VulkanInstanceFuncs& funcs, VkPhysicalDevice physdev,
         VkDeviceCreateInfo& createInfo, const std::function<void(void)>& finish) const {
     if (!this->active_profile.has_value())
-        return;
+        return 0;
     const auto& profile = *this->active_profile;
 
     // probe the game device; the dual-gpu exchange extensions are enabled only where
@@ -265,7 +305,9 @@ void Root::modifyDeviceCreateInfo(const vk::VulkanInstanceFuncs& funcs, VkPhysic
     if (!isFeatureEnabled)
         createInfo.pNext = &timelineFeatures;
 
+    QueueReservation reservation{funcs, physdev, createInfo};
     finish();
+    return reservation.index;
 }
 
 void Root::modifySwapchainCreateInfo(const vk::Vulkan& vk, VkSwapchainCreateInfoKHR& createInfo,

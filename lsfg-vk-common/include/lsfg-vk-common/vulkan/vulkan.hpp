@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -152,6 +154,15 @@ namespace vk {
         uint8_t patch{};
     };
 
+    /// find the queue family that a Vulkan object is going to use
+    /// @param fi instance function pointers
+    /// @param physdev physical device handle
+    /// @param isGraphical whether the device is graphical (rather than compute)
+    /// @return the queue family index
+    /// @throws ls::vulkan_error if there is none
+    uint32_t findQueueFamily(const VulkanInstanceFuncs& fi, VkPhysicalDevice physdev,
+        bool isGraphical);
+
     /// vulkan instance
     class Vulkan {
     public:
@@ -187,6 +198,8 @@ namespace vk {
         /// @param isGraphical whether the device is graphical (rather than compute)
         /// @param setLoaderData optional function to set loader data
         /// @param cachefile optional path to pipeline cache file
+        /// @param queueIndex queue to use within the family. anything but 0 is taken
+        ///        to be a queue that the application does not know about
         /// @throws ls::vulkan_error on failure
         Vulkan(VkInstance instance, VkDevice device,
             VkPhysicalDevice physdev,
@@ -194,7 +207,8 @@ namespace vk {
             VulkanDeviceFuncs deviceFuncs,
             bool isGraphical = true,
             std::optional<PFN_vkSetDeviceLoaderData> setLoaderData = std::nullopt,
-            const std::optional<std::filesystem::path>& cachefile = std::nullopt);
+            const std::optional<std::filesystem::path>& cachefile = std::nullopt,
+            uint32_t queueIndex = 0);
 
         /// find a memory type index
         /// @param validTypes bitset of valid memory types
@@ -224,6 +238,16 @@ namespace vk {
         /// get the compute queue
         /// @return the compute queue handle
         [[nodiscard]] const auto& queue() const { return this->computeQueue; }
+
+        /// check whether the queue is used by nobody else
+        /// @return true if the application does not share the queue
+        [[nodiscard]] bool hasOwnQueue() const { return this->ownQueue; }
+        /// serialize access to the queue between threads of this process.
+        /// does not cover an application that uses the same queue
+        /// @return lock to hold while submitting or presenting
+        [[nodiscard]] std::unique_lock<std::mutex> lockQueue() const {
+            return std::unique_lock<std::mutex>(*this->queueMutex);
+        }
 
         /// get the family of the compute queue
         /// @return the queue family index
@@ -286,6 +310,8 @@ namespace vk {
         VulkanDeviceFuncs device_funcs;
 
         VkQueue computeQueue;
+        bool ownQueue{false};
+        std::unique_ptr<std::mutex> queueMutex{std::make_unique<std::mutex>()};
 
         ls::owned_ptr<VkCommandPool> cmdPool;
         ls::owned_ptr<VkPipelineCache> pipelineCache;

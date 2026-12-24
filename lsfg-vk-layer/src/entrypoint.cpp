@@ -161,9 +161,10 @@ namespace {
         }
 
         // create device
+        uint32_t queueIndex{};
         try {
             VkDeviceCreateInfo newInfo = *info;
-            layer_info->root.modifyDeviceCreateInfo(instance_info->funcs, physdev, newInfo,
+            queueIndex = layer_info->root.modifyDeviceCreateInfo(instance_info->funcs, physdev, newInfo,
                 [=, newInfo = &newInfo]() {
                     auto res = instance_info->funcs.CreateDevice(physdev, newInfo, alloc, device);
                     if (res != VK_SUCCESS)
@@ -196,7 +197,7 @@ namespace {
                     instance_info->handles.front(), *device, physdev,
                     instance_info->funcs, vk::initVulkanDeviceFuncs(instance_info->funcs, *device,
                         graphical),
-                    graphical, setLoaderData
+                    graphical, setLoaderData, std::nullopt, queueIndex
                 )
             );
         } catch (const std::exception& e) {

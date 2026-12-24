@@ -284,6 +284,7 @@ void CommandBuffer::submit(const vk::Vulkan& vk,
         .signalSemaphoreCount = static_cast<uint32_t>(signalSemaphores.size()),
         .pSignalSemaphores = signalSemaphores.data()
     };
+    auto lock = vk.lockQueue();
     auto res = vk.df().QueueSubmit(vk.queue(), 1, &submitInfo, fence);
     if (res != VK_SUCCESS)
         throw ls::vulkan_error(res, "vkQueueSubmit() failed");
@@ -297,10 +298,12 @@ void CommandBuffer::submit(const vk::Vulkan& vk) const {
         .pCommandBuffers = &*this->commandBuffer
     };
     const vk::Fence fence{vk};
+    auto lock = vk.lockQueue();
     auto res = vk.df().QueueSubmit(vk.queue(), 1, &submitInfo, fence.handle());
     if (res != VK_SUCCESS)
         throw ls::vulkan_error(res, "vkQueueSubmit() failed");
 
+    lock.unlock();
     if (!fence.wait(vk))
         throw ls::vulkan_error(VK_TIMEOUT, "Fence::wait() timed out");
 }

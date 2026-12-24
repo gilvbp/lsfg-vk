@@ -279,10 +279,10 @@ namespace {
     /// get a queue from the logical device
     VkQueue getQueue(const VulkanDeviceFuncs& fd, VkDevice device,
             std::optional<PFN_vkSetDeviceLoaderData> setLoaderData,
-            uint32_t cfi) {
+            uint32_t cfi, uint32_t index = 0) {
         VkQueue queue{};
 
-        fd.GetDeviceQueue(device, cfi, 0, &queue);
+        fd.GetDeviceQueue(device, cfi, index, &queue);
 
         if (setLoaderData) { // optionally set loader data
             auto res = (*setLoaderData)(device, queue);
@@ -481,6 +481,11 @@ VulkanDeviceFuncs vk::initVulkanDeviceFuncs(const VulkanInstanceFuncs& f, VkDevi
     };
 }
 
+uint32_t vk::findQueueFamily(const VulkanInstanceFuncs& fi, VkPhysicalDevice physdev,
+        bool isGraphical) {
+    return findQFI(fi, physdev, isGraphical ? VK_QUEUE_GRAPHICS_BIT : VK_QUEUE_COMPUTE_BIT);
+}
+
 Vulkan::Vulkan(const std::string& appName, version appVersion,
         const std::string& engineName, version engineVersion,
         PhysicalDeviceSelector selectPhysicalDevice,
@@ -497,8 +502,7 @@ Vulkan::Vulkan(const std::string& appName, version appVersion,
         *this->instance,
         selectPhysicalDevice
     )),
-    queueFamilyIdx(findQFI(this->instance_funcs, this->phys_dev,
-        isGraphical ? VK_QUEUE_GRAPHICS_BIT : VK_QUEUE_COMPUTE_BIT)),
+    queueFamilyIdx(findQueueFamily(this->instance_funcs, this->phys_dev, isGraphical)),
     fp16(checkFP16(this->instance_funcs, this->phys_dev)),
     device(createLogicalDevice(this->instance_funcs,
         this->phys_dev,
@@ -530,19 +534,20 @@ Vulkan::Vulkan(VkInstance instance, VkDevice device,
         VulkanDeviceFuncs deviceFuncs,
         bool isGraphical,
         std::optional<PFN_vkSetDeviceLoaderData> setLoaderData,
-        const std::optional<std::filesystem::path>& cachefile) :
+        const std::optional<std::filesystem::path>& cachefile,
+        uint32_t queueIndex) :
     instance(new VkInstance(instance)),
     instance_funcs(instanceFuncs),
     phys_dev(physdev),
-    queueFamilyIdx(findQFI(this->instance_funcs, this->phys_dev,
-        isGraphical ? VK_QUEUE_GRAPHICS_BIT : VK_QUEUE_COMPUTE_BIT)),
+    queueFamilyIdx(findQueueFamily(this->instance_funcs, this->phys_dev, isGraphical)),
     fp16(false),
     device(new VkDevice(device)),
     setLoaderData(setLoaderData),
     device_funcs(deviceFuncs),
     computeQueue(getQueue(this->device_funcs, *this->device,
         this->setLoaderData,
-        this->queueFamilyIdx)),
+        this->queueFamilyIdx, queueIndex)),
+    ownQueue(queueIndex != 0),
     cmdPool(createCommandPool(this->device_funcs,
         *this->device,
         this->queueFamilyIdx

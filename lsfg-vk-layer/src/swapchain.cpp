@@ -437,6 +437,10 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
 
     std::vector<int> doneFds{};
 
+    // presenting waits for the generated frames as well, so keep it off the queue
+    // of the game whenever the layer has its own
+    VkQueue presentQueue = vk.hasOwnQueue() ? vk.queue() : queue;
+
     // update present mode when not using pacing
     if (this->profile.pacing == ls::Pacing::None) {
 #pragma clang diagnostic push
@@ -695,8 +699,10 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
             .pSwapchains = &swapchain,
             .pImageIndices = &aqImageIdx,
         };
-        res = vk.df().QueuePresentKHR(queue,
-            &presentInfo);
+        {
+            const auto lock = vk.lockQueue();
+            res = vk.df().QueuePresentKHR(presentQueue, &presentInfo);
+        }
         if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
             throw ls::vulkan_error(res, "vkQueuePresentKHR() failed");
 
@@ -715,7 +721,9 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         .pSwapchains = &swapchain,
         .pImageIndices = &imageIdx,
     };
-    auto res = vk.df().QueuePresentKHR(queue, &presentInfo);
+    auto lock = vk.lockQueue();
+    auto res = vk.df().QueuePresentKHR(presentQueue, &presentInfo);
+    lock.unlock();
     if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
         throw ls::vulkan_error(res, "vkQueuePresentKHR() failed");
 
