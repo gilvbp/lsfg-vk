@@ -398,6 +398,12 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
 #pragma clang diagnostic pop
     }
 
+    // wait for completion of previous frame. has to happen before recording:
+    // the capture command buffer may still be pending until then
+    if (this->fidx && !this->renderFence->wait(vk, 150ULL * 1000 * 1000))
+        throw ls::vulkan_error(VK_TIMEOUT, "vkWaitForFences() failed");
+    this->renderFence->reset(vk);
+
     // record the capture blit (shared by both sync modes)
     const auto& cmdbuf = *this->renderCommandBuffer;
     cmdbuf.begin(vk);
@@ -430,12 +436,9 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
     );
 
     if (this->crossDevice) {
-        // cross-device order: retire the previous frame first, then capture
-        // and export its sync fd, then schedule the backend with it - the fd
-        // must exist before the backend enqueues the pre-pass that waits it
-        if (this->fidx && !this->renderFence->wait(vk, 150ULL * 1000 * 1000))
-            throw ls::vulkan_error(VK_TIMEOUT, "vkWaitForFences() failed");
-        this->renderFence->reset(vk);
+        // cross-device order: capture and export its sync fd, then schedule the
+        // backend with it - the fd must exist before the backend enqueues the
+        // pre-pass that waits it
 
         // retire last cycle's capture semaphore: the fence gate above proved
         // everything through the previous present's final destination pass
@@ -471,11 +474,6 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         } catch (const std::exception& e) {
             throw ls::error("failed to schedule frames", e);
         }
-
-        // wait for completion of previous frame
-        if (this->fidx && !this->renderFence->wait(vk, 150ULL * 1000 * 1000))
-            throw ls::vulkan_error(VK_TIMEOUT, "vkWaitForFences() failed");
-        this->renderFence->reset(vk);
 
         cmdbuf.end(vk);
         cmdbuf.submit(vk,
