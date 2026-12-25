@@ -237,8 +237,22 @@ measured the same way in a later session:
 
 ### Cyberpunk 2077
 
-Built-in benchmark of 64 seconds in 4K with DLSS, without ray tracing, multiplier 2,
-`flow_scale` 0.5, on a 138 Hz display with V-Sync. Same build and settings for both:
+Built-in benchmark of 64 seconds in 4K with DLSS, multiplier 2, on a 138 Hz display with
+V-Sync. Within each table, build and settings are the same for both modes.
+
+With ray tracing and `flow_scale` 1.0:
+
+| | One GPU | Two GPUs | Difference |
+| --- | ---: | ---: | ---: |
+| Real FPS, average | 37.9 | 40.3 | +6.4% |
+| 1% low, real FPS | 18.9 | 19.5 | +3% |
+| P99 of the intervals | 40.9 ms | 39.9 ms | -2.4% |
+| Generation, typical | 5.3 ms | 6.5 ms | +1.2 ms |
+
+Two GPUs were ahead in all eight sections of eight seconds, by 2.5% to 10%. A frame became
+1.6 ms shorter on average, less than the 5.3 ms that generation takes on one GPU.
+
+Without ray tracing and with `flow_scale` 0.5:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -247,9 +261,12 @@ Built-in benchmark of 64 seconds in 4K with DLSS, without ray tracing, multiplie
 | P99 of the intervals | 32.1 ms | 28.5 ms | -11% |
 | Generation, typical | 2.6 ms | 4.4 ms | +1.8 ms |
 
-**This is one run of each mode without a warmup**, so differences of this size may be
-ordinary variation. In sections of four seconds, two GPUs were between 7% ahead and 3%
-behind. Light scenes came close to the limit of 69 real FPS in both modes.
+Here two GPUs were between 7% ahead and 3% behind in sections of four seconds. Light
+scenes came close to the limit of 69 real FPS in both modes.
+
+**Both tables are one run of each mode without a warmup.** Small differences may be
+ordinary variation, and the better 1% low of the lighter test did not repeat in the
+heavier one.
 
 A synthetic game with 40 ms of GPU work per frame showed no gain at all: 23.5 real FPS in
 both modes, median of three runs of 12 seconds. There, generation is only about 1 ms of
