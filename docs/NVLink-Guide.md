@@ -238,10 +238,29 @@ measured the same way in a later session:
 ### Cyberpunk 2077
 
 Built-in benchmark of 64 seconds in 4K with DLSS, on a 138 Hz display with V-Sync. Within
-each table, build and settings are the same for both modes. Settings differ between the
-tables, so they do not show the effect of the multiplier alone.
+each table, build and settings are the same for both modes.
 
-With ray tracing, multiplier 3 and `flow_scale` 1.0:
+Three tests with ray tracing share every setting of the game, DLSS preset K included, so
+only frame generation differs between them. Real FPS on average:
+
+| Multiplier | `flow_scale` | One GPU | Two GPUs | Difference |
+| ---: | ---: | ---: | ---: | ---: |
+| 3 | 1.0 | 34.2 | 37.4 | +9.2% |
+| 2 | 1.0 | 37.9 | 40.3 | +6.4% |
+| 3 | 0.75 | 37.3 | 38.6 | +3.7% |
+
+The more there is to generate, the more the second card takes over. Details of the first one:
+
+| | One GPU | Two GPUs | Difference |
+| --- | ---: | ---: | ---: |
+| 1% low, real FPS | 16.5 | 19.1 | +16% |
+| P99 of the intervals | 46.6 ms | 41.4 ms | -11% |
+| Generation, typical | 9.1 ms | 8.8 ms | -0.4 ms |
+
+Two GPUs were ahead in all eight sections of eight seconds, by 5% to 13%.
+
+The same multiplier and `flow_scale` with other DLSS settings, not comparable with the
+tests above:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -254,7 +273,7 @@ Two GPUs were ahead in all eight sections of eight seconds, by 9% to 17%. Withou
 generation, the same settings ran at 39.1 and 38.9 real FPS in two runs, with a 1% low of
 about 24. Generation therefore made a frame 7.7 ms longer on one GPU and 3.6 ms longer on two.
 
-With ray tracing, multiplier 3 and `flow_scale` 0.75, with different DLSS settings:
+Details of multiplier 3 and `flow_scale` 0.75:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -263,11 +282,9 @@ With ray tracing, multiplier 3 and `flow_scale` 0.75, with different DLSS settin
 | P99 of the intervals | 40.6 ms | 40.4 ms | -0.4% |
 | Generation, typical | 5.7 ms | 7.0 ms | +1.2 ms |
 
-Two GPUs were ahead in all eight sections, by 0.5% to 8%. The higher FPS than in the first
-table comes from the DLSS settings as well as from `flow_scale`.
+Two GPUs were ahead in all eight sections, by 0.5% to 8%.
 
-With ray tracing, multiplier 2 and `flow_scale` 1.0, with the DLSS settings of the previous
-table:
+Details of multiplier 2 and `flow_scale` 1.0:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -291,9 +308,8 @@ Without ray tracing, multiplier 2 and `flow_scale` 0.5:
 Here two GPUs were between 7% ahead and 3% behind in sections of four seconds. Light
 scenes came close to the limit of 69 real FPS in both modes.
 
-**Every table is one run of each mode without a warmup.** Small differences may be
-ordinary variation, and the better 1% low of the lighter test did not repeat in the
-heavier ones.
+**Every figure is one run of each mode without a warmup.** Small differences may be
+ordinary variation, and the 1% low varies most: two GPUs improved it by 0% to 16%.
 
 A synthetic game with 40 ms of GPU work per frame showed no gain at all: 23.5 real FPS in
 both modes, median of three runs of 12 seconds. There, generation is only about 1 ms of
