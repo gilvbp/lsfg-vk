@@ -1,6 +1,17 @@
 # lsfg-vk
 This project brings [Lossless Scaling's Frame Generation](https://store.steampowered.com/app/993090/Lossless_Scaling/) to Linux!
 
+### Cyberpunk 2077 on two RTX 3090s with NVLink
+
+In a 4K ray tracing run with DLSS preset K, LSFG 3× and flow scale 1.0, the game
+averaged **34.2 real FPS on one GPU and 37.4 on two**. At the full multiplier,
+that corresponds to **102.6 and 112.2 estimated total FPS**, respectively.
+
+[See all five benchmarks, including measured real FPS and estimated generated and total FPS](https://github.com/gilvbp/lsfg-vk/blob/feat/hud/docs/NVLink-Guide.md#cyberpunk-2077).
+Each mode ran once without warmup. The NVLink implementation is on [`feat/hud`](https://github.com/gilvbp/lsfg-vk/tree/feat/hud).
+
+### Installation
+
 >[!CAUTION]
 > **This is a work-in-progress**. While frame generation has worked in quite a few games, compatibility in many games as well as frame pacing issues still need to be fixed.
 
