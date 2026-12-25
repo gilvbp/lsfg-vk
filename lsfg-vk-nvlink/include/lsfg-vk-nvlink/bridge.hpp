@@ -3,10 +3,12 @@
 #pragma once
 
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
+#include "lsfg-vk-nvlink/timing.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,9 +72,11 @@ namespace lsfgvk::nvlink {
         /// @param format format of the images (RGBA8 or RGBA16F)
         /// @param exports images and timeline of the game device. the file
         ///                descriptors are duplicated and stay owned by the caller
+        /// @param timeCopies measure every copy with cuda events, see copyTimes()
         /// @throws ls::error on failure
         Bridge(const vk::Vulkan& game, const vk::Vulkan& worker,
-            VkExtent2D extent, VkFormat format, const GameExports& exports);
+            VkExtent2D extent, VkFormat format, const GameExports& exports,
+            bool timeCopies = false);
 
         /// export the worker's images followed by its timeline semaphore, in
         /// the same order as GameExports
@@ -90,6 +94,14 @@ namespace lsfgvk::nvlink {
 
         /// nvlink usage since creation
         [[nodiscard]] Usage usage() const;
+
+        /// collect the copies that finished since the last call, does not wait.
+        /// may be called next to transfer(), but by one thread at a time
+        /// @return copy times, or nullopt if they are not being measured
+        std::optional<CopyTimes> copyTimes();
+
+        /// data moved since creation. may be called next to transfer()
+        [[nodiscard]] Traffic traffic() const;
 
         Bridge(const Bridge&) = delete;
         Bridge& operator=(const Bridge&) = delete;

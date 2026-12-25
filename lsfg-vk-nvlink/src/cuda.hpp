@@ -25,6 +25,10 @@
     X(cuImportExternalSemaphore) X(cuDestroyExternalSemaphore) \
     X(cuWaitExternalSemaphoresAsync) X(cuSignalExternalSemaphoresAsync)
 
+// only used for statistics, may be missing
+#define LSFGVK_CUDA_OPTIONAL_FUNCS(X) \
+    X(cuEventQuery) X(cuEventElapsedTime)
+
 #define LSFGVK_STR_(x) #x
 #define LSFGVK_STR(x) LSFGVK_STR_(x)
 
@@ -34,6 +38,7 @@ namespace lsfgvk::nvlink {
     struct Cuda {
 #define X(name) decltype(&::name) name{};
         LSFGVK_CUDA_FUNCS(X)
+        LSFGVK_CUDA_OPTIONAL_FUNCS(X)
 #undef X
 
         /// @throws ls::error if the driver library is missing or too old
@@ -46,6 +51,10 @@ namespace lsfgvk::nvlink {
             if (!this->name) \
                 throw ls::error("libcuda.so.1 lacks " LSFGVK_STR(name));
             LSFGVK_CUDA_FUNCS(X)
+#undef X
+#define X(name) \
+            this->name = reinterpret_cast<decltype(this->name)>(dlsym(lib, LSFGVK_STR(name)));
+            LSFGVK_CUDA_OPTIONAL_FUNCS(X)
 #undef X
             this->check(this->cuInit(0), "cuInit()");
         }

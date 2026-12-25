@@ -139,8 +139,10 @@ namespace {
             std::vector<int> fds = exports.imageFds;
             fds.push_back(exports.syncFd);
             if (vk.deviceUUID() != lsfg.selectedDeviceUUID()) {
+                const char* timing = std::getenv("LSFGVK_CUDA_TIMING");
+                const bool timeCopies = timing && std::string(timing) == "1";
                 this->bridge = std::make_unique<lsfgvk::nvlink::Bridge>(
-                    vk, lsfg.vulkan(), this->extent, this->format, exports);
+                    vk, lsfg.vulkan(), this->extent, this->format, exports, timeCopies);
                 const auto workerFds = this->bridge->exportWorkerFds();
                 for (const int fd : fds) close(fd);
                 fds = workerFds;
@@ -283,12 +285,18 @@ namespace {
         for (size_t i = 0; i < 50; ++i) // reach steady clocks
             session.generate();
 
+        // the frames above are not part of the measurement
+        std::optional<lsfgvk::nvlink::CopyTimes> copies{};
+        if (session.link() && session.link()->copyTimes()) copies.emplace();
+
         std::vector<double> first{};
         std::vector<double> last{};
         const auto begin = Clock::now();
         const auto end = begin + std::chrono::seconds(seconds);
         while (Clock::now() < end) {
             const auto [a, b] = session.generate();
+            if (copies)
+                if (const auto times = session.link()->copyTimes()) copies->merge(*times);
             first.push_back(a);
             last.push_back(b);
         }
@@ -305,6 +313,15 @@ namespace {
                 << "  p50 " << at(0.5) << "  p95 " << at(0.95) << "  p99 " << at(0.99)
                 << "  max " << values.back() << " ms\n";
         };
+        if (copies) {
+            const auto mean = [](const lsfgvk::nvlink::CopyTime& time) {
+                return time.count ? time.totalMs / static_cast<double>(time.count) : 0.0;
+            };
+            std::cout << std::fixed << std::setprecision(3) << "  copies of " << copies->frames
+                << " frames (" << copies->lost << " lost): send " << mean(copies->send) << " + "
+                << mean(copies->sendLanding) << ", return " << mean(copies->giveBack) << " + "
+                << mean(copies->giveBackLanding) << " ms each\n";
+        }
         std::cout << std::fixed << std::setprecision(3) << "  " << name << ": "
             << static_cast<double>(last.size()) / total << " real frames/s\n";
         print("first generated frame", first);

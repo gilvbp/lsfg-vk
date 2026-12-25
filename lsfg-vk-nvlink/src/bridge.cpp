@@ -22,13 +22,15 @@ class Bridge::Impl {};
 Probe nvlink::probe(const vk::Vulkan&, const vk::Vulkan&) {
     return { .detail = "this build has no NVLink support (cuda.h was not found)" };
 }
-Bridge::Bridge(const vk::Vulkan&, const vk::Vulkan&, VkExtent2D, VkFormat, const GameExports&) {
+Bridge::Bridge(const vk::Vulkan&, const vk::Vulkan&, VkExtent2D, VkFormat, const GameExports&, bool) {
     throw ls::error("this build has no NVLink support (cuda.h was not found)");
 }
 Bridge::~Bridge() = default;
 std::vector<int> Bridge::exportWorkerFds() const { return {}; }
 void Bridge::transfer(size_t, uint64_t) {}
 Usage Bridge::usage() const { return {}; }
+std::optional<CopyTimes> Bridge::copyTimes() { return std::nullopt; }
+Traffic Bridge::traffic() const { return {}; }
 
 #else
 
@@ -40,6 +42,7 @@ Usage Bridge::usage() const { return {}; }
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -219,13 +222,123 @@ namespace {
     struct Event {
         Handle<CUevent> handle;
 
-        explicit Event(const Board& board) {
+        explicit Event(const Board& board, unsigned flags = CU_EVENT_DISABLE_TIMING) {
             const auto& cu = cuda();
             const Current current(board.ctx);
             cu.check(cu.cuEventCreate(
-                this->handle.put(board.ctx, cu.cuEventDestroy), CU_EVENT_DISABLE_TIMING),
+                this->handle.put(board.ctx, cu.cuEventDestroy), flags),
                 "cuEventCreate()");
         }
+    };
+
+    /// time between two points of one stream. both events belong to the same gpu,
+    /// clocks of different gpus are never compared
+    struct Span {
+        Event begin;
+        Event end;
+
+        explicit Span(const Board& board) :
+            begin(board, CU_EVENT_DEFAULT), end(board, CU_EVENT_DEFAULT) {}
+    };
+
+    /// measures the copies of one frame at a time in a few reusable slots.
+    /// statistics must never harm the frames, so nothing in here throws or waits
+    class CopyTimer {
+    public:
+        /// events of one real frame
+        struct Slot {
+            Span send;
+            Span sendLanding;
+            std::deque<Span> giveBack;
+            std::deque<Span> giveBackLanding;
+            std::atomic<bool> pending{false}; // recorded, but not collected yet
+            bool broken{false};
+
+            Slot(const Board& game, const Board& worker, size_t generated) :
+                    send(game), sendLanding(worker) {
+                for (size_t i = 0; i < generated; ++i) {
+                    this->giveBack.emplace_back(worker);
+                    this->giveBackLanding.emplace_back(game);
+                }
+            }
+            /// record an event behind everything the stream was given so far
+            void mark(const Event& event, const Stream& stream) {
+                if (cuda().cuEventRecord(event.handle, stream.handle) != CUDA_SUCCESS)
+                    this->broken = true;
+            }
+        };
+
+        CopyTimer(const Board& game, const Board& worker, size_t generated) :
+                game(game) {
+            if (!cuda().cuEventQuery || !cuda().cuEventElapsedTime)
+                throw ls::error("the driver lacks the required functions");
+            for (size_t i = 0; i < SLOTS; ++i)
+                this->slots.emplace_back(game, worker, generated);
+        }
+
+        /// @return slot for the next frame, nullptr if all of them are in use
+        Slot* next() {
+            Slot& slot = this->slots.at(this->recorded % SLOTS);
+            if (slot.pending.load(std::memory_order_acquire)) {
+                this->lost.fetch_add(1, std::memory_order_relaxed);
+                return nullptr;
+            }
+            slot.broken = false;
+            return &slot;
+        }
+        /// hand a slot over to collect() once all of its events were recorded
+        void commit(Slot& slot) {
+            ++this->recorded;
+            slot.pending.store(true, std::memory_order_release);
+        }
+
+        CopyTimes collect() {
+            const auto& cu = cuda();
+            CopyTimes times{ .lost = this->lost.exchange(0, std::memory_order_relaxed) };
+            if (cu.cuCtxPushCurrent(this->game.ctx) != CUDA_SUCCESS)
+                return times;
+
+            while (true) {
+                Slot& slot = this->slots.at(this->collected % SLOTS);
+                if (!slot.pending.load(std::memory_order_acquire)) break;
+
+                CopyTimes frame{ .frames = 1 };
+                CUresult res = slot.broken ? CUDA_ERROR_INVALID_HANDLE : CUDA_SUCCESS;
+                const auto read = [&cu, &res](const Span& span, CopyTime& time) {
+                    if (res == CUDA_SUCCESS)
+                        res = cu.cuEventQuery(span.end.handle);
+                    float ms{};
+                    if (res == CUDA_SUCCESS)
+                        res = cu.cuEventElapsedTime(&ms, span.begin.handle, span.end.handle);
+                    if (res == CUDA_SUCCESS)
+                        time.add(static_cast<double>(ms));
+                };
+                read(slot.send, frame.send);
+                read(slot.sendLanding, frame.sendLanding);
+                for (const auto& span : slot.giveBack) read(span, frame.giveBack);
+                for (const auto& span : slot.giveBackLanding) read(span, frame.giveBackLanding);
+                if (res == CUDA_ERROR_NOT_READY) break;
+
+                if (res == CUDA_SUCCESS)
+                    times.merge(frame);
+                else
+                    ++times.lost;
+                ++this->collected;
+                slot.pending.store(false, std::memory_order_release);
+            }
+
+            CUcontext old{};
+            cu.cuCtxPopCurrent(&old);
+            return times;
+        }
+    private:
+        static constexpr size_t SLOTS{8};
+
+        const Board& game; // NOLINT (reference member)
+        std::deque<Slot> slots;
+        std::atomic<uint64_t> lost{};
+        uint64_t recorded{};  // touched by transfer() only
+        uint64_t collected{}; // touched by collect() only
     };
 
     /// timeline semaphore shared between vulkan and cuda on one gpu
@@ -446,7 +559,8 @@ namespace {
 class Bridge::Impl {
 public:
     Impl(const vk::Vulkan& gameVk, const vk::Vulkan& workerVk,
-            VkExtent2D extent, VkFormat format, const GameExports& exports) :
+            VkExtent2D extent, VkFormat format, const GameExports& exports,
+            bool timeCopies) :
             shape{ extent, format },
             game(gameVk, Fd::duplicate(exports.syncFd)),
             worker(workerVk, createTimeline(workerVk)) {
@@ -506,6 +620,15 @@ public:
         if (!sleepy || std::string(sleepy) != "1")
             this->awake.emplace(this->worker.board);
 
+        if (timeCopies) {
+            try {
+                this->timer = std::make_unique<CopyTimer>(this->game.board, this->worker.board,
+                    this->generated());
+            } catch (const std::exception& e) {
+                std::cerr << "lsfg-vk: nvlink: copies are not being measured: " << e.what() << '\n';
+            }
+        }
+
         this->gameStart = readCounters(this->game.board.pci);
         this->workerStart = readCounters(this->worker.board.pci);
     }
@@ -530,14 +653,24 @@ public:
         // recorded first: a failure below leaves the drain enough to release
         // whoever waits for the values that will never be signaled
         this->captured = value;
-        this->frames++;
+        this->frames.fetch_add(1, std::memory_order_relaxed);
         if (this->awake) this->awake->touch();
+
+        CopyTimer::Slot* slot = this->timer ? this->timer->next() : nullptr;
+        // spans start behind the wait for whatever the copy depends on
+        const auto copy = [slot](const Span* span, const Stream& stream, const auto& enqueue) {
+            if (slot) slot->mark(span->begin, stream);
+            enqueue();
+            if (slot) slot->mark(span->end, stream);
+        };
 
         {
             const Current current(this->game.board.ctx);
             this->game.timeline.wait(this->game.send.handle, value);
-            sendPeer(this->game.send.handle, this->game.board, this->game.images.at(source),
-                this->worker.board, this->staging.at(0), this->shape);
+            copy(slot ? &slot->send : nullptr, this->game.send, [&]() {
+                sendPeer(this->game.send.handle, this->game.board, this->game.images.at(source),
+                    this->worker.board, this->staging.at(0), this->shape);
+            });
             cu.check(cu.cuEventRecord(this->crossed.at(0).handle, this->game.send.handle),
                 "cuEventRecord()");
         }
@@ -545,15 +678,19 @@ public:
             const Current current(this->worker.board.ctx);
             cu.check(cu.cuStreamWaitEvent(this->worker.land.handle,
                 this->crossed.at(0).handle, 0), "cuStreamWaitEvent()");
-            landLocal(this->worker.land.handle, this->staging.at(0),
-                this->worker.images.at(source), this->shape);
+            copy(slot ? &slot->sendLanding : nullptr, this->worker.land, [&]() {
+                landLocal(this->worker.land.handle, this->staging.at(0),
+                    this->worker.images.at(source), this->shape);
+            });
             this->worker.timeline.signal(this->worker.land.handle, value);
 
             for (size_t i = 0; i < generated; ++i) {
                 this->worker.timeline.wait(this->worker.send.handle, value + 1 + i);
-                sendPeer(this->worker.send.handle, this->worker.board,
-                    this->worker.images.at(SOURCES + i),
-                    this->game.board, this->staging.at(1 + i), this->shape);
+                copy(slot ? &slot->giveBack.at(i) : nullptr, this->worker.send, [&]() {
+                    sendPeer(this->worker.send.handle, this->worker.board,
+                        this->worker.images.at(SOURCES + i),
+                        this->game.board, this->staging.at(1 + i), this->shape);
+                });
                 cu.check(cu.cuEventRecord(this->crossed.at(1 + i).handle,
                     this->worker.send.handle), "cuEventRecord()");
             }
@@ -563,20 +700,39 @@ public:
         for (size_t i = 0; i < generated; ++i) {
             cu.check(cu.cuStreamWaitEvent(this->game.land.handle,
                 this->crossed.at(1 + i).handle, 0), "cuStreamWaitEvent()");
-            landLocal(this->game.land.handle, this->staging.at(1 + i),
-                this->game.images.at(SOURCES + i), this->shape);
+            copy(slot ? &slot->giveBackLanding.at(i) : nullptr, this->game.land, [&]() {
+                landLocal(this->game.land.handle, this->staging.at(1 + i),
+                    this->game.images.at(SOURCES + i), this->shape);
+            });
             this->game.timeline.signal(this->game.land.handle, value + 1 + i);
         }
+        if (slot) this->timer->commit(*slot);
+    }
+
+    std::optional<CopyTimes> copyTimes() {
+        if (!this->timer) return std::nullopt;
+        return this->timer->collect();
+    }
+
+    [[nodiscard]] Traffic traffic() const {
+        const uint64_t sent = this->shape.bytes() * this->frames.load(std::memory_order_relaxed);
+        Traffic traffic{ .sentBytes = sent, .returnedBytes = sent * this->generated() };
+        if (const auto counters = readCounters(this->game.board.pci))
+            traffic.gameTxBytes = counters->tx * 1024.0;
+        if (const auto counters = readCounters(this->worker.board.pci))
+            traffic.generatorTxBytes = counters->tx * 1024.0;
+        return traffic;
     }
 
     [[nodiscard]] Usage usage() const {
         const auto gameNow = readCounters(this->game.board.pci);
         const auto workerNow = readCounters(this->worker.board.pci);
-        if (!this->frames || !this->gameStart || !this->workerStart || !gameNow || !workerNow)
+        const uint64_t frames = this->frames.load(std::memory_order_relaxed);
+        if (!frames || !this->gameStart || !this->workerStart || !gameNow || !workerNow)
             return {};
 
         const double payload = static_cast<double>(this->shape.bytes())
-            * static_cast<double>(this->frames) / 1024.0;
+            * static_cast<double>(frames) / 1024.0;
         const double sent = gameNow->tx - this->gameStart->tx;
         const double returned = workerNow->tx - this->workerStart->tx;
         const double expected = payload * static_cast<double>(this->generated());
@@ -586,7 +742,7 @@ public:
         std::array<char, 256> line{};
         std::snprintf(line.data(), line.size(), // NOLINT (vararg)
             "%llu frames, sent %.2f of %.2f GiB and returned %.2f of %.2f GiB over NVLink: %s",
-            static_cast<unsigned long long>(this->frames),
+            static_cast<unsigned long long>(frames),
             sent / 1048576.0, payload / 1048576.0,
             returned / 1048576.0, expected / 1048576.0,
             confirmed ? "confirmed" : "NOT CONFIRMED");
@@ -681,16 +837,17 @@ private:
     std::deque<Staging> staging; // the source, then every destination
     std::deque<Event> crossed; // peer copy into the matching staging buffer finished
     std::optional<KeepAwake> awake;
+    std::unique_ptr<CopyTimer> timer; // only when copies are being measured
 
     uint64_t captured{};
-    uint64_t frames{};
+    std::atomic<uint64_t> frames{};
     std::optional<Counters> gameStart;
     std::optional<Counters> workerStart;
 };
 
 Bridge::Bridge(const vk::Vulkan& game, const vk::Vulkan& worker,
-        VkExtent2D extent, VkFormat format, const GameExports& exports) :
-    impl(std::make_unique<Impl>(game, worker, extent, format, exports)) {}
+        VkExtent2D extent, VkFormat format, const GameExports& exports, bool timeCopies) :
+    impl(std::make_unique<Impl>(game, worker, extent, format, exports, timeCopies)) {}
 
 Bridge::~Bridge() = default;
 
@@ -699,5 +856,9 @@ std::vector<int> Bridge::exportWorkerFds() const { return this->impl->exportFds(
 void Bridge::transfer(size_t source, uint64_t value) { this->impl->transfer(source, value); }
 
 Usage Bridge::usage() const { return this->impl->usage(); }
+
+std::optional<CopyTimes> Bridge::copyTimes() { return this->impl->copyTimes(); }
+
+Traffic Bridge::traffic() const { return this->impl->traffic(); }
 
 #endif
