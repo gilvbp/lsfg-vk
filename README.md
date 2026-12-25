@@ -2,6 +2,17 @@
 >[!NOTE]
 > This branch adds an [NVLink transport](docs/NVLink-Guide.md) on top of the dual-GPU work of [charlesarcher/lsfg-vk](https://github.com/charlesarcher/lsfg-vk/tree/feat/dual-gpu). It is an unofficial fork, licensed under GPL-3.0-or-later like its base.
 
+### Cyberpunk 2077 on two RTX 3090s with NVLink
+
+In a 4K ray tracing run with DLSS preset K, LSFG 3× and flow scale 1.0, the game
+averaged **34.2 real FPS on one GPU and 37.4 on two**. At the full multiplier,
+that corresponds to **102.6 and 112.2 estimated total FPS**, respectively.
+
+[See all five benchmarks, including measured real FPS and estimated generated and total FPS](docs/NVLink-Guide.md#cyberpunk-2077).
+Each mode ran once without warmup.
+
+### Overview
+
 **Lossless Scaling** is a Windows-exclusive program featuring various algorithms for scaling and interpolating programs.
 
 **lsfg-vk** is a Vulkan layer that hooks into Vulkan applications and generates additional frames using Lossless Scaling's frame generation algorithm.
