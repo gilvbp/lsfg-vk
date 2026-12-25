@@ -237,10 +237,24 @@ measured the same way in a later session:
 
 ### Cyberpunk 2077
 
-Built-in benchmark of 64 seconds in 4K with DLSS, multiplier 2, on a 138 Hz display with
-V-Sync. Within each table, build and settings are the same for both modes.
+Built-in benchmark of 64 seconds in 4K with DLSS, on a 138 Hz display with V-Sync. Within
+each table, build and settings are the same for both modes. Settings differ between the
+tables, so they do not show the effect of the multiplier alone.
 
-With ray tracing and `flow_scale` 1.0:
+With ray tracing, multiplier 3 and `flow_scale` 1.0:
+
+| | One GPU | Two GPUs | Difference |
+| --- | ---: | ---: | ---: |
+| Real FPS, average | 30.0 | 34.2 | +14% |
+| 1% low, real FPS | 15.6 | 15.6 | none |
+| P99 of the intervals | 50.7 ms | 45.4 ms | -11% |
+| Generation, typical | 9.7 ms | 8.7 ms | -1.0 ms |
+
+Two GPUs were ahead in all eight sections of eight seconds, by 9% to 17%. Without frame
+generation, the same settings ran at 39.1 and 38.9 real FPS in two runs, with a 1% low of
+about 24. Generation therefore made a frame 7.7 ms longer on one GPU and 3.6 ms longer on two.
+
+With ray tracing, multiplier 2 and `flow_scale` 1.0, at a lower DLSS quality:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -252,7 +266,7 @@ With ray tracing and `flow_scale` 1.0:
 Two GPUs were ahead in all eight sections of eight seconds, by 2.5% to 10%. A frame became
 1.6 ms shorter on average, less than the 5.3 ms that generation takes on one GPU.
 
-Without ray tracing and with `flow_scale` 0.5:
+Without ray tracing, multiplier 2 and `flow_scale` 0.5:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -264,9 +278,9 @@ Without ray tracing and with `flow_scale` 0.5:
 Here two GPUs were between 7% ahead and 3% behind in sections of four seconds. Light
 scenes came close to the limit of 69 real FPS in both modes.
 
-**Both tables are one run of each mode without a warmup.** Small differences may be
+**Every table is one run of each mode without a warmup.** Small differences may be
 ordinary variation, and the better 1% low of the lighter test did not repeat in the
-heavier one.
+heavier ones.
 
 A synthetic game with 40 ms of GPU work per frame showed no gain at all: 23.5 real FPS in
 both modes, median of three runs of 12 seconds. There, generation is only about 1 ms of
