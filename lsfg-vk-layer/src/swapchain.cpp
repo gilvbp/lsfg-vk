@@ -335,7 +335,7 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
 
         try {
             this->bridge = std::make_unique<nvlink::Bridge>(
-                vk, backend.vulkan(), extent, format, exports);
+                vk, backend.vulkan(), extent, format, exports, Telemetry::timeCopies());
             auto workerFds = this->bridge->exportWorkerFds();
             std::swap(exportedFds, workerFds);
             for (const int fd : workerFds) close(fd);
@@ -429,8 +429,14 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
     }
 
     // sync fds leave no timeline to watch
-    this->telemetry = Telemetry::create(vk,
-        this->crossDevice ? VK_NULL_HANDLE : this->syncSemaphore->handle());
+    this->telemetry = Telemetry::create(vk, backend.vulkan(), {
+        .timeline = this->crossDevice ? VK_NULL_HANDLE : this->syncSemaphore->handle(),
+        .bridge = this->bridge.get(),
+        .extent = extent,
+        .format = format,
+        .multiplier = this->profile.multiplier,
+        .transport = useNvlink ? "nvlink" : this->crossDevice ? "dmabuf" : "single"
+    });
 }
 
 VkResult Swapchain::present(const vk::Vulkan& vk,
@@ -439,7 +445,7 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
         const std::vector<VkSemaphore>& semaphores) {
     using Phase = Telemetry::Phase;
     auto* stats = this->telemetry.get();
-    const Telemetry::Scope call(stats);
+    const Telemetry::Scope call(stats, Phase::Call);
 
     const auto& swapchainImage = this->info.images.at(imageIdx);
     const auto& sourceImage = this->sourceImages.at(this->fidx % 2);
@@ -749,6 +755,9 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
     }
     if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR)
         throw ls::vulkan_error(res, "vkQueuePresentKHR() failed");
+
+    if (stats)
+        stats->realFrame();
 
     this->fidx++;
     return res;

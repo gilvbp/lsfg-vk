@@ -10,6 +10,7 @@ option(LSFGVK_INSTALL_DEVELOP    "Install development libraries and headers"    
 option(LSFGVK_INSTALL_XDG_FILES  "Install the application icon and desktop files" OFF)
 set(LSFGVK_LAYER_LIBRARY_PATH liblsfg-vk-layer.so CACHE STRING "Change where Vulkan searches for the layer library")
 option(LSFGVK_NVLINK            "Build the NVLink transport if cuda.h is available" ON)
+option(LSFGVK_BUILD_TESTS        "Build the tests of the statistics, run them with ctest" OFF)
 option(LSFGVK_TESTING_RENDERDOC  "Enable RenderDoc integration for testing purposes" OFF)
 # === READ HERE FOR BUILD OPTIONS ===
 
@@ -46,6 +47,10 @@ endif()
 
 if(LSFGVK_TESTING_RENDERDOC)
     add_compile_definitions(LSFGVK_TESTING_RENDERDOC)
+endif()
+
+if(LSFGVK_BUILD_TESTS)
+    enable_testing()
 endif()
 
 add_subdirectory(lsfg-vk-common)

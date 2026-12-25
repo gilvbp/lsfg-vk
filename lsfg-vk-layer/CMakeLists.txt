@@ -1,6 +1,7 @@
 set(LAYER_SOURCES
     "src/entrypoint.cpp"
     "src/instance.cpp"
+    "src/stats.cpp"
     "src/swapchain.cpp"
     "src/telemetry.cpp")
 
@@ -27,3 +28,10 @@ install(TARGETS lsfg-vk-layer
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/VkLayer_LSFGVK_frame_generation.json"
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/vulkan/implicit_layer.d")
+
+if(LSFGVK_BUILD_TESTS)
+    add_executable(lsfg-vk-stats-test "tests/stats.cpp" "src/stats.cpp")
+    target_include_directories(lsfg-vk-stats-test PRIVATE src)
+    target_link_libraries(lsfg-vk-stats-test PRIVATE lsfg-vk-nvlink)
+    add_test(NAME stats COMMAND lsfg-vk-stats-test)
+endif()

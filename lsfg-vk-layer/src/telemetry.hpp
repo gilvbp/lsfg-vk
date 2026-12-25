@@ -3,47 +3,68 @@
 #pragma once
 
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
+#include "lsfg-vk-nvlink/bridge.hpp"
+#include "stats.hpp"
 
-#include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <queue>
+#include <optional>
+#include <semaphore>
+#include <string>
 #include <thread>
 
 #include <vulkan/vulkan_core.h>
 
 namespace lsfgvk::layer {
 
-    /// shows where the time of a frame goes. enabled by LSFGVK_STATS=1, prints a
-    /// summary every two seconds while a swapchain is presenting
+    /// shows where the time of a frame goes. enabled by LSFGVK_STATS=1, prints a line
+    /// every two seconds and a summary when the swapchain ends.
+    ///
+    /// the presenting thread only takes timestamps and leaves them in a queue. sorting,
+    /// printing and writing files happen on a thread of the telemetry, another one
+    /// watches the timeline and collects the copy times
     class Telemetry {
     public:
         /// parts of a present call worth telling apart
         enum class Phase : uint8_t {
-            Previous, /// waiting for the previous frame to finish
-            Acquire,  /// waiting for a swapchain image
-            Present,  /// handing images to the driver
-            Count
+            Call,     ///< the whole call
+            Previous, ///< waiting for the previous frame to finish
+            Acquire,  ///< waiting for a swapchain image
+            Present   ///< handing images to the driver
         };
 
+        /// what is being observed
+        struct Subject {
+            /// signaled by captured and generated frames, VK_NULL_HANDLE if there is none
+            VkSemaphore timeline{};
+            /// nullptr unless frames cross over nvlink
+            nvlink::Bridge* bridge{};
+            VkExtent2D extent{};
+            VkFormat format{};
+            size_t multiplier{};
+            std::string transport;
+        };
+
+        /// whether statistics were asked for
+        static bool enabled();
+        /// whether copies between gpus are to be measured
+        static bool timeCopies();
+
         /// create the telemetry of a swapchain
-        /// @param vk device of the game, must outlive the telemetry
-        /// @param timeline semaphore signaled by captured and generated frames, must
-        ///                 outlive the telemetry. VK_NULL_HANDLE if there is none
+        /// @param vk device of the game. it, the timeline and the bridge must outlive the telemetry
+        /// @param generator device that generates frames, only used during creation
         /// @return nullptr unless enabled by the environment
         static std::unique_ptr<Telemetry> create(const vk::Vulkan& vk,
-            VkSemaphore timeline);
+            const vk::Vulkan& generator, Subject subject);
 
         /// measures until the end of the scope, does nothing without telemetry
         class Scope {
         public:
-            /// measure a whole present call
-            explicit Scope(Telemetry* telemetry);
-            /// measure a part of it
             Scope(Telemetry* telemetry, Phase phase);
             ~Scope();
 
@@ -62,8 +83,10 @@ namespace lsfgvk::layer {
         /// @param generated timeline value signaled by the last generated frame
         void generation(uint64_t captured, uint64_t generated);
 
-        /// count a generated frame that was presented
-        void generatedFrame() { ++this->generatedFrames; }
+        /// a generated frame was handed to the driver
+        void generatedFrame() { ++this->current.generated; }
+        /// the real frame was handed to the driver
+        void realFrame() { this->current.presented = true; }
 
         Telemetry(const Telemetry&) = delete;
         Telemetry& operator=(const Telemetry&) = delete;
@@ -73,47 +96,48 @@ namespace lsfgvk::layer {
     private:
         using Clock = std::chrono::steady_clock;
 
-        /// average and worst case of a duration
-        struct Series {
-            Clock::duration sum{};
-            Clock::duration worst{};
-            size_t count{};
-
-            void add(Clock::duration value);
-        };
-
-        Telemetry(const vk::Vulkan& vk, VkSemaphore timeline);
+        Telemetry(const vk::Vulkan& vk, const vk::Vulkan& generator, Subject subject);
 
         void beginCall(Clock::time_point now);
         void endCall(Clock::time_point start, Clock::time_point now);
-        void report(Clock::time_point now);
         void watch() noexcept;
         /// @return false if the telemetry is being stopped or the device is gone
         bool reached(uint64_t value);
+        void report() noexcept;
 
         // only touched by the thread that presents
-        Clock::time_point periodStart;
-        Clock::time_point lastStart;
+        stats::Sample current;
+        Clock::time_point lastRealStart;
         Clock::time_point lastEnd;
-        Series interval;
-        Series game;
-        Series layer;
-        std::array<Series, static_cast<size_t>(Phase::Count)> phases;
-        size_t generatedFrames{};
+        bool started{false};
 
-        // shared with the thread that watches the timeline
         const vk::Vulkan& vk; // NOLINT (reference member)
-        VkSemaphore timeline;
+        Subject subject;
+        stats::Identity identity;
+
+        // presenting thread to reporter
+        stats::Ring<stats::Sample, 4096> samples;
+        std::atomic<uint64_t> lostSamples{};
+        std::atomic<Clock::rep> firstFrame{};
+        // presenting thread to watcher
         struct Pending {
             uint64_t captured;
             uint64_t generated;
         };
-        std::mutex mutex;
-        std::condition_variable wake;
-        std::queue<Pending> pending;
-        Series generationTime;
-        bool stop{false};
+        stats::Ring<Pending, 64> pending;
+        std::counting_semaphore<> wake{0};
+        std::atomic<uint64_t> lostGenerations{};
+        // watcher to reporter
+        std::mutex resultMutex;
+        stats::Series generationTimes;
+        std::optional<nvlink::CopyTimes> copies;
+
+        std::atomic<bool> stop{false}; // for the watcher
+        std::mutex finishMutex;
+        bool finish{false}; // for the reporter, once the watcher is done
+        std::condition_variable finishing;
         std::thread watcher;
+        std::thread reporter;
     };
 
 }

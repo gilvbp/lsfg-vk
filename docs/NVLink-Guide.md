@@ -83,23 +83,94 @@ build/lsfg-vk-cli/lsfg-vk-cli nvlink -d "/path/to/Lossless.dll" -a \
 
 ## Seeing where the time goes
 
-Set `LSFGVK_STATS=1` to print a line every two seconds while a game presents. It works
-with one GPU as well. Times are averages per real frame:
+Set `LSFGVK_STATS=1` to print a line every two seconds while a game presents, and a
+summary when the swapchain ends. It works with one GPU as well. Times are averages per
+real frame:
 
 ```
-lsfg-vk: stats: 24.7 real + 24.7 generated fps | frame 40.44 ms (worst 40.65) | game 40.12 ms | layer 0.32 ms: previous 0.00, acquire 0.01, present 0.08, other 0.23 | generation 3.01 ms (worst 3.37)
+lsfg-vk: stats: 30.6 real + 30.6 generated = 61.1 fps | frame 32.84 ms (p95 33.62, p99 43.58, worst 43.58) | 1% low n/a (99 intervals) | game 16.36 ms | layer 16.48 ms: previous 0.08, acquire 16.02, present 0.07, other 0.31 | generation 9.59 ms (worst 12.10) | copies: send 0.67 + 0.10, return 0.64 + 0.45 ms
 ```
 
 | Value | Meaning | If it is high |
 | --- | --- | --- |
+| `frame` | Between the starts of two real frames | See the parts below |
 | `game` | Between two present calls | The game or its GPU is the limit |
 | `previous` | Waiting for the previous frame to finish | Generation or the game's GPU does not keep up |
 | `acquire` | Waiting for a swapchain image | Normal when V-Sync limits the frame rate |
 | `present` | Handing images to the driver | The driver or the compositor holds the frame back |
 | `generation` | From the captured to the last generated frame, copies included | Low clocks or a busy GPU |
+| `copies` | Across the bridge + into the image, both directions | Low clocks or a busy GPU |
 
-`generation` runs next to the game and is not part of `layer`. It is missing with the
-dma-buf transport. These are times on the CPU, not the latency from input to screen.
+`generation` is observed on the CPU, runs next to the game and is not part of `layer`. It
+is `n/a` with the dma-buf transport. None of this is the latency from input to screen.
+
+### Options
+
+| Variable | Effect |
+| --- | --- |
+| `LSFGVK_STATS=1` | Turns statistics on. Nothing below works without it |
+| `LSFGVK_CUDA_TIMING=1` | Measures every copy with CUDA events, NVLink transport only |
+| `LSFGVK_STATS_CSV=/path/file.csv` | Appends rows to a file. The directory has to exist and be writable inside of the container |
+| `LSFGVK_STATS_WARMUP=60` | Leaves the first seconds of every swapchain out of the summary |
+| `LSFGVK_STATS_DURATION=60` | Ends the summary after that many seconds, rounded up to the next window |
+
+A game that does not destroy its swapchain when it quits never gets a summary at the
+end. With `LSFGVK_STATS_DURATION` it is written while the game is still running.
+
+### How the figures are defined
+
+- **FPS** are the frames that were actually presented, divided by the observed time.
+- **P95 and P99** are the intervals at rank `ceil(p * n)`. Intervals start and end at the
+  present call of a real frame.
+- **1% low** is `1000 / average of the ceil(n / 100) longest intervals`. It is not the
+  inverse of the P99 and needs at least 100 intervals.
+- **Summaries** use every interval of the whole period, never an average of windows. They
+  are exact for the first 4,194,304 intervals of a swapchain, about 8 hours at 144 FPS.
+- **Interruptions** are intervals of 500 ms or more. They are counted separately and
+  still part of everything else. Every swapchain starts without a previous frame, so
+  the time in between two of them belongs to neither.
+- **Copy times** start behind the wait for whatever the copy needs and are taken by the
+  GPU that runs it. Clocks of different GPUs are never compared. An event cannot tell
+  which route a copy took, only the counters can.
+
+The presenting thread only takes timestamps. If a queue is full, samples are dropped
+and counted instead of waiting.
+
+### CSV
+
+One `window` row every two seconds, `warmup` and `after` rows outside of the measured
+time, and one `summary` row per swapchain. Units are part of the column names, unknown
+values are empty. `sent_bytes` and `returned_bytes` are the pixels handed to CUDA, while
+the `nvlink_..._all_processes` columns come from counters that include other programs.
+Several processes may share a file. A file with other columns is left alone, and a
+write that fails ends the file, not the game.
+
+### Comparing one GPU with two
+
+Use the same build, scene and settings, and a frame rate below every limit: with V-Sync,
+real frames stop at the refresh rate divided by the multiplier, and both modes look the
+same. One GPU only needs another profile, with `gpu` set to the card of the game:
+
+```toml
+[[profile]]
+name = "single"
+multiplier = 2
+flow_scale = 0.5
+gpu = "0000:41:00.0"
+```
+
+Run both profiles three times in alternating order, and be in the scene when the warmup
+ends:
+
+```
+LSFGVK_PROFILE=single LSFGVK_STATS=1 LSFGVK_CUDA_TIMING=1 LSFGVK_STATS_CSV=/home/you/lsfg.csv LSFGVK_STATS_WARMUP=120 LSFGVK_STATS_DURATION=60 ... %command%
+```
+
+Then print the medians and the gain:
+
+```bash
+scripts/compare-stats.py ~/lsfg.csv
+```
 
 ## How it works
 

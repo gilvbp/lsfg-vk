@@ -102,7 +102,7 @@ namespace lsfgvk::layer {
         ls::GameConf profile;
         SwapchainInfo info;
 
-        // set when statistics were asked for. declared last: it watches the timeline
+        // set when statistics were asked for. declared last: it watches the timeline and the bridge
         std::unique_ptr<Telemetry> telemetry;
     };
 
