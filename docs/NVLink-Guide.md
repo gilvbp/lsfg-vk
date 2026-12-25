@@ -227,10 +227,39 @@ two seconds with one frame in flight, without a pause between frames.
 A second card never lowers this latency. It helps when the game saturates its own
 card and frame generation competes with it for GPU time.
 
+A higher `flow_scale` gives the second card more work to take over. 4K, multiplier 2,
+measured the same way in a later session:
+
+| `flow_scale` | One GPU | Two GPUs |
+| --- | ---: | ---: |
+| 0.5 | 1.37 ms | 3.02 ms |
+| 1.0 | 2.86 ms | 5.06 ms |
+
+### Cyberpunk 2077
+
+Built-in benchmark of 64 seconds in 4K with DLSS, without ray tracing, multiplier 2,
+`flow_scale` 0.5, on a 138 Hz display with V-Sync. Same build and settings for both:
+
+| | One GPU | Two GPUs | Difference |
+| --- | ---: | ---: | ---: |
+| Real FPS, average | 59.2 | 60.0 | +1.4% |
+| 1% low, real FPS | 24.2 | 26.9 | +11% |
+| P99 of the intervals | 32.1 ms | 28.5 ms | -11% |
+| Generation, typical | 2.6 ms | 4.4 ms | +1.8 ms |
+
+**This is one run of each mode without a warmup**, so differences of this size may be
+ordinary variation. In sections of four seconds, two GPUs were between 7% ahead and 3%
+behind. Light scenes came close to the limit of 69 real FPS in both modes.
+
+A synthetic game with 40 ms of GPU work per frame showed no gain at all: 23.5 real FPS in
+both modes, median of three runs of 12 seconds. There, generation is only about 1 ms of
+every frame. The official lsfg-vk has not been compared yet.
+
 ## Limits
 
 - Tested with vkcube on Wayland, directly and inside of the Steam sniper container.
-  Cyberpunk 2077 ran through Proton in 4K for a few minutes at a time.
-  **Not yet tested** with 32-bit applications, gamescope or long sessions.
+  Cyberpunk 2077 ran through Proton in 4K SDR for a few minutes at a time.
+  **Not yet tested** with other games, in-game HDR, 32-bit applications, gamescope or
+  long sessions.
 - Presentation stays on the card that renders.
 - Both cards hold a CUDA context for the lifetime of the process.
