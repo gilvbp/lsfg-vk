@@ -274,19 +274,41 @@ measured the same way in a later session:
 
 ### Cyberpunk 2077
 
-Built-in benchmark of 64 seconds in 4K with DLSS, on a 138 Hz display with V-Sync. Within
-each table, build and settings are the same for both modes.
+The 64-second built-in benchmark ran at 4K with DLSS and V-Sync on a 138 Hz display.
+Each row compares the same build and game settings on one GPU and two GPUs over NVLink.
+The first three rows use ray tracing (RT) and DLSS preset K with identical game settings.
+Only the frame generation settings change across those three rows.
 
-Three tests with ray tracing share every setting of the game, DLSS preset K included, so
-only frame generation differs between them. Real FPS on average:
+**Measured real FPS** (one run per mode, no warmup)
 
-| Multiplier | `flow_scale` | One GPU | Two GPUs | Difference |
-| ---: | ---: | ---: | ---: | ---: |
-| 3 | 1.0 | 34.2 | 37.4 | +9.2% |
-| 2 | 1.0 | 37.9 | 40.3 | +6.4% |
-| 3 | 0.75 | 37.3 | 38.6 | +3.7% |
+| Game settings | LSFG | Flow scale | One GPU | Two GPUs | Real FPS gain |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RT, K | 3× | 1.0 | 34.2 | 37.4 | +9.2% |
+| RT, K | 2× | 1.0 | 37.9 | 40.3 | +6.4% |
+| RT, K | 3× | 0.75 | 37.3 | 38.6 | +3.7% |
+| RT, other DLSS settings | 3× | 1.0 | 30.0 | 34.2 | +14% |
+| RT off | 2× | 0.5 | 59.2 | 60.0 | +1.4% |
 
-The more there is to generate, the more the second card takes over. Details of the first one:
+**Estimated generated and total FPS**
+
+These estimates assume every real frame produces the full number of generated frames.
+For a multiplier of M, generated FPS ≈ real FPS × (M − 1) and total FPS ≈ real FPS × M.
+The inputs are the rounded averages above.
+
+| Game settings | LSFG | Flow scale | One GPU generated | One GPU total | Two GPUs generated | Two GPUs total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RT, K | 3× | 1.0 | 68.4 | 102.6 | 74.8 | 112.2 |
+| RT, K | 2× | 1.0 | 37.9 | 75.8 | 40.3 | 80.6 |
+| RT, K | 3× | 0.75 | 74.6 | 111.9 | 77.2 | 115.8 |
+| RT, other DLSS settings | 3× | 1.0 | 60.0 | 90.0 | 68.4 | 102.6 |
+| RT off | 2× | 0.5 | 59.2 | 118.4 | 60.0 | 120.0 |
+
+The published results do not include measured generated or total FPS. To verify output rates,
+check `real_fps`, `generated_fps` and `total_fps` in the same [CSV](#csv) `summary` row.
+Check `duration_s` and `lost_frame_samples` before comparing runs. Total FPS counts
+frames handed to the driver. The display may show fewer.
+
+**Ray tracing, DLSS preset K, 3×, `flow_scale` 1.0**
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
@@ -296,8 +318,7 @@ The more there is to generate, the more the second card takes over. Details of t
 
 Two GPUs were ahead in all eight sections of eight seconds, by 5% to 13%.
 
-The same multiplier and `flow_scale` with other DLSS settings, not comparable with the
-tests above:
+**Ray tracing, other DLSS settings, 3×, `flow_scale` 1.0**
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
