@@ -254,7 +254,20 @@ Two GPUs were ahead in all eight sections of eight seconds, by 9% to 17%. Withou
 generation, the same settings ran at 39.1 and 38.9 real FPS in two runs, with a 1% low of
 about 24. Generation therefore made a frame 7.7 ms longer on one GPU and 3.6 ms longer on two.
 
-With ray tracing, multiplier 2 and `flow_scale` 1.0, at a lower DLSS quality:
+With ray tracing, multiplier 3 and `flow_scale` 0.75, with different DLSS settings:
+
+| | One GPU | Two GPUs | Difference |
+| --- | ---: | ---: | ---: |
+| Real FPS, average | 37.3 | 38.6 | +3.7% |
+| 1% low, real FPS | 18.3 | 19.1 | +4% |
+| P99 of the intervals | 40.6 ms | 40.4 ms | -0.4% |
+| Generation, typical | 5.7 ms | 7.0 ms | +1.2 ms |
+
+Two GPUs were ahead in all eight sections, by 0.5% to 8%. The higher FPS than in the first
+table comes from the DLSS settings as well as from `flow_scale`.
+
+With ray tracing, multiplier 2 and `flow_scale` 1.0, with the DLSS settings of the previous
+table:
 
 | | One GPU | Two GPUs | Difference |
 | --- | ---: | ---: | ---: |
