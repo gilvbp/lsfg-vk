@@ -1,6 +1,8 @@
 set(LAYER_SOURCES
     "src/entrypoint.cpp"
+    "src/hud.cpp"
     "src/instance.cpp"
+    "src/overlay.cpp"
     "src/stats.cpp"
     "src/swapchain.cpp"
     "src/telemetry.cpp")
@@ -34,4 +36,9 @@ if(LSFGVK_BUILD_TESTS)
     target_include_directories(lsfg-vk-stats-test PRIVATE src)
     target_link_libraries(lsfg-vk-stats-test PRIVATE lsfg-vk-nvlink)
     add_test(NAME stats COMMAND lsfg-vk-stats-test)
+
+    add_executable(lsfg-vk-hud-test "tests/hud.cpp" "src/hud.cpp" "src/stats.cpp")
+    target_include_directories(lsfg-vk-hud-test PRIVATE src)
+    target_link_libraries(lsfg-vk-hud-test PRIVATE lsfg-vk-nvlink)
+    add_test(NAME hud COMMAND lsfg-vk-hud-test)
 endif()

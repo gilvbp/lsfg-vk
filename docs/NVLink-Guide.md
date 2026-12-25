@@ -81,6 +81,43 @@ build/lsfg-vk-cli/lsfg-vk-cli nvlink -d "/path/to/Lossless.dll" -a \
     -r 0000:41:00.0 -g 0000:83:00.0 -w 3840 -h 2160 -m 3 -f 0.5
 ```
 
+## Showing the figures inside the game
+
+`LSFGVK_HUD=1` draws a small panel onto every presented image, real and generated. It
+works with one GPU as well, needs neither MangoHud nor a log, and is drawn on the card of
+the game after the frame was captured, so it never reaches frame generation.
+
+| Option | Effect |
+| --- | --- |
+| `LSFGVK_HUD=1` | Real, generated and total FPS, 1% low, P99 and generation time |
+| `LSFGVK_HUD=full` | Adds the parts of a present call and the load of the GPUs |
+| `LSFGVK_HUD=0` or unset | No panel, and nothing is created for it |
+| `LSFGVK_HUD_POSITION=top-right` | `top-left` (default), `top-right`, `bottom-left` or `bottom-right` |
+| `LSFGVK_HUD_SCALE=1.5` | Size of the text, 0.5 to 3. It grows with the resolution already, and shrinks if the panel does not fit |
+
+Add `LSFGVK_CUDA_TIMING=1` to `full` to see the copies as well. MangoHud uses the top left
+corner too, so move one of them. Add the variables in front of the ones you have, and keep
+a single `%command%` at the end:
+
+```
+LSFGVK_HUD=full LSFGVK_CUDA_TIMING=1 LSFGVK_HUD_POSITION=top-right LSFGVK_PROFILE=... ... %command%
+```
+
+The figures are the ones [described below](#how-the-figures-are-defined), updated every two
+seconds. `Collecting...` stays until the first window is over and `N/A` means that there is
+nothing to show. A few of them need an explanation:
+
+- **1% low** covers the last ten seconds, since two seconds rarely have the 100 frames it
+  needs. It therefore differs from the log, everything else is from the same window.
+- **Total FPS** counts images handed to the driver. It does not prove that the display
+  showed each of them.
+- **`NVLink?`** means that the counters could not confirm the route.
+- **Return, sum** adds up all generated frames of a real frame, **each frame** is a single one.
+- **GPU** load, power and clock come from the NVIDIA driver and include other processes.
+
+Only SDR swapchains with 8 bits per channel get a panel. With any other format the log says
+so once and the game runs without it.
+
 ## Seeing where the time goes
 
 Set `LSFGVK_STATS=1` to print a line every two seconds while a game presents, and a
@@ -108,7 +145,7 @@ is `n/a` with the dma-buf transport. None of this is the latency from input to s
 
 | Variable | Effect |
 | --- | --- |
-| `LSFGVK_STATS=1` | Turns statistics on. Nothing below works without it |
+| `LSFGVK_STATS=1` | Turns the log on. Nothing below works without it, except for copy times in the HUD |
 | `LSFGVK_CUDA_TIMING=1` | Measures every copy with CUDA events, NVLink transport only |
 | `LSFGVK_STATS_CSV=/path/file.csv` | Appends rows to a file. The directory has to exist and be writable inside of the container |
 | `LSFGVK_STATS_WARMUP=60` | Leaves the first seconds of every swapchain out of the summary |

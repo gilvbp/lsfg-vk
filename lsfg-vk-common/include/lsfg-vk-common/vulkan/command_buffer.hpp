@@ -81,6 +81,24 @@ namespace vk {
             const vk::Image& image, const vk::Buffer& buffer,
             const vk::Barrier& postBarrier) const;
 
+        /// replace an image with the contents of a buffer and leave it in
+        /// TRANSFER_SRC_OPTIMAL. waits for earlier transfers, later ones wait for it
+        /// @param vk the vulkan instance
+        /// @param buffer the source buffer, already written by the host
+        /// @param image the destination image
+        void replaceImage(const vk::Vulkan& vk,
+            const vk::Buffer& buffer, const vk::Image& image) const;
+
+        /// cover a part of an image that is ready to be presented, and leave it ready
+        /// to be presented. everything recorded or submitted earlier is waited for.
+        /// the bits of a pixel are copied as they are, whatever the format
+        /// @param vk the vulkan instance
+        /// @param cover an image in TRANSFER_SRC_OPTIMAL with texels of the same size
+        /// @param image an image in PRESENT_SRC_KHR
+        /// @param offset where to put the cover, which has to fit
+        void coverPresentable(const vk::Vulkan& vk,
+            const vk::Image& cover, VkImage image, VkOffset2D offset) const;
+
         /// end recording commands
         /// @param vk the vulkan instance
         /// @throws ls::vulkan_error on failure

@@ -32,6 +32,12 @@ namespace vk {
         Buffer(const vk::Vulkan& vk, const void* data, size_t size,
             VkBufferUsageFlags usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
 
+        /// replace the contents of the buffer
+        /// @param vk the vulkan instance
+        /// @param data source, must hold length() bytes
+        /// @throws ls::vulkan_error on failure
+        void write(const vk::Vulkan& vk, const void* data) const;
+
         /// read the buffer back
         /// @param vk the vulkan instance
         /// @param data destination, must hold length() bytes

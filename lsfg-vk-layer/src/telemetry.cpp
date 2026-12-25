@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include "telemetry.hpp"
+#include "hud.hpp"
+#include "lsfg-vk-nvlink/gpu.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -13,6 +15,7 @@
 #include <array>
 #include <exception>
 #include <iostream>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -55,24 +58,6 @@ namespace {
         return static_cast<double>(value);
     }
 
-    /// pci address in the notation of lspci -D
-    std::string pciAddress(const vk::Vulkan& vk) {
-        VkPhysicalDevicePCIBusInfoPropertiesEXT pci{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT
-        };
-        VkPhysicalDeviceProperties2 props{
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
-            .pNext = &pci
-        };
-        vk.fi().GetPhysicalDeviceProperties2(vk.physdev(), &props);
-        if (!pci.pciDomain && !pci.pciBus && !pci.pciDevice && !pci.pciFunction)
-            return {}; // not reported by the driver
-        std::array<char, 32> text{};
-        std::snprintf(text.data(), text.size(), "%04x:%02x:%02x.%x", // NOLINT (vararg)
-            pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
-        return text.data();
-    }
-
     /// identifies this process in a file shared by many
     const std::string& runId() {
         static const std::string id = std::to_string(
@@ -88,23 +73,42 @@ namespace {
     }
 }
 
-bool Telemetry::enabled() {
-    static const bool enabled = []() {
+std::string Telemetry::pciAddress(const vk::Vulkan& vk) {
+    VkPhysicalDevicePCIBusInfoPropertiesEXT pci{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT
+    };
+    VkPhysicalDeviceProperties2 props{
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &pci
+    };
+    vk.fi().GetPhysicalDeviceProperties2(vk.physdev(), &props);
+    if (!pci.pciDomain && !pci.pciBus && !pci.pciDevice && !pci.pciFunction)
+        return {}; // not reported by the driver
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), "%04x:%02x:%02x.%x", // NOLINT (vararg)
+        pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
+    return text.data();
+}
+
+bool Telemetry::logging() {
+    static const bool logging = []() {
         const bool stats = isOne("LSFGVK_STATS");
-        if (!stats && (isOne("LSFGVK_CUDA_TIMING") || std::getenv("LSFGVK_STATS_CSV")))
-            std::cerr << "lsfg-vk: stats: LSFGVK_CUDA_TIMING and LSFGVK_STATS_CSV need LSFGVK_STATS=1\n";
+        if (!stats && std::getenv("LSFGVK_STATS_CSV"))
+            std::cerr << "lsfg-vk: stats: LSFGVK_STATS_CSV needs LSFGVK_STATS=1\n";
+        if (!stats && hud::options().mode == hud::Mode::Off && isOne("LSFGVK_CUDA_TIMING"))
+            std::cerr << "lsfg-vk: stats: LSFGVK_CUDA_TIMING needs LSFGVK_STATS=1 or LSFGVK_HUD=full\n";
         return stats;
     }();
-    return enabled;
+    return logging;
 }
 
 bool Telemetry::timeCopies() {
-    return enabled() && isOne("LSFGVK_CUDA_TIMING");
+    return (logging() || hud::options().mode == hud::Mode::Full) && isOne("LSFGVK_CUDA_TIMING");
 }
 
 std::unique_ptr<Telemetry> Telemetry::create(const vk::Vulkan& vk,
         const vk::Vulkan& generator, Subject subject) {
-    if (!enabled()) return nullptr;
+    if (!logging() && !subject.overlay) return nullptr;
     try {
         return std::unique_ptr<Telemetry>(new Telemetry(vk, generator, std::move(subject)));
     } catch (const std::exception& e) { // the game matters more
@@ -245,8 +249,9 @@ void Telemetry::report() noexcept {
     try {
         const double warmup = secondsFrom("LSFGVK_STATS_WARMUP");
         const double limit = secondsFrom("LSFGVK_STATS_DURATION");
+        const bool log = logging();
         std::optional<stats::CsvFile> csv{};
-        if (const char* path = std::getenv("LSFGVK_STATS_CSV"); path && *path)
+        if (const char* path = std::getenv("LSFGVK_STATS_CSV"); log && path && *path)
             csv.emplace(path);
 
         // counters start before the first frame, so nothing of it is missed
@@ -264,9 +269,41 @@ void Telemetry::report() noexcept {
         bool quiet{false};
         bool summarized{false};
 
+        // the hud fails on its own, the log goes on
+        auto* overlay = this->subject.overlay;
+        std::deque<stats::Period> recent{};
+        const auto draw = [&](const stats::Period& window) {
+            if (!overlay) return;
+            try {
+                if (!window.calls) { // old figures say nothing about what comes next
+                    recent.clear();
+                    overlay->publish(nullptr);
+                    return;
+                }
+                recent.push_back({ .intervals = window.intervals });
+                if (recent.size() > hud::RECENT_WINDOWS) recent.pop_front();
+                stats::Period merged{};
+                for (const auto& period : recent) merged.merge(period);
+
+                hud::Snapshot snapshot{
+                    .window = window,
+                    .recentLow = stats::figures(merged).low
+                };
+                if (overlay->mode() == hud::Mode::Full) {
+                    snapshot.game = nvlink::gpuLoad(this->identity.gamePci);
+                    if (this->identity.transport != "single")
+                        snapshot.generator = nvlink::gpuLoad(this->identity.generatorPci);
+                }
+                overlay->publish(&snapshot);
+            } catch (const std::exception& e) {
+                std::cerr << "lsfg-vk: hud: stopped: " + std::string(e.what()) + "\n";
+                overlay = nullptr;
+            }
+        };
+
         const auto summarize = [&]() {
             summarized = true;
-            if (!total.calls) return;
+            if (!total.calls || !log) return;
             std::cerr << stats::logLine("stats summary of swapchain " + name + " ("
                 + this->identity.transport + ")", total) << std::flush;
             if (csv) csv->append(stats::csvRow("summary", this->identity, std::nullopt, unixMs(), total));
@@ -312,14 +349,15 @@ void Telemetry::report() noexcept {
             if (warming) warmed += window.seconds;
 
             // say once that nothing is being presented instead of every two seconds
-            if (window.calls || !quiet)
+            if (window.calls || !quiet) draw(window);
+            if (log && (window.calls || !quiet))
                 std::cerr << stats::logLine(warming ? "stats (warmup)" : "stats", window) << std::flush;
             quiet = !window.calls;
             if (csv)
                 csv->append(stats::csvRow(warming ? "warmup" : summarized ? "after" : "window",
                     this->identity, ++windows, unixMs(), window));
 
-            if (warming || summarized) continue;
+            if (!log || warming || summarized) continue;
             total.merge(window);
             if (limit > 0.0 && total.seconds >= limit) summarize();
         }

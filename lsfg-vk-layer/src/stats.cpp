@@ -141,20 +141,19 @@ Figures stats::figures(const Period& period) {
     return figures;
 }
 
+std::optional<double> stats::otherMs(const Period& period) {
+    const auto layer = period.layer.average();
+    if (!layer) return std::nullopt;
+    return std::max(0.0, *layer - *period.previous.average() - *period.acquire.average()
+        - *period.present.average());
+}
+
+std::optional<double> stats::perFrame(const nvlink::CopyTime& time, uint64_t frames) {
+    if (!frames) return std::nullopt;
+    return time.totalMs / static_cast<double>(frames);
+}
+
 namespace {
-    /// time of a present call that is not one of the known parts
-    std::optional<double> other(const Period& period) {
-        const auto layer = period.layer.average();
-        if (!layer) return std::nullopt;
-        return std::max(0.0, *layer - *period.previous.average() - *period.acquire.average()
-            - *period.present.average());
-    }
-
-    std::optional<double> perFrame(const nvlink::CopyTime& time, uint64_t frames) {
-        if (!frames) return std::nullopt;
-        return time.totalMs / static_cast<double>(frames);
-    }
-
     /// text stream that ignores the locale of the game
     std::ostringstream plainStream() {
         std::ostringstream out;
@@ -199,7 +198,7 @@ std::string stats::logLine(std::string_view title, const Period& period) {
     out << ", present ";
     number(period.present.average());
     out << ", other ";
-    number(other(period));
+    number(otherMs(period));
     out << " | generation ";
     number(period.generation.average());
     if (period.generation.count) {
@@ -298,7 +297,7 @@ namespace {
             { "previous_avg_ms", num(period.previous.average()) },
             { "acquire_avg_ms", num(period.acquire.average()) },
             { "present_avg_ms", num(period.present.average()) },
-            { "other_avg_ms", num(other(period)) },
+            { "other_avg_ms", num(otherMs(period)) },
             { "generation_samples", integer(period.generation.count) },
             { "generation_avg_ms", num(period.generation.average()) },
             { "generation_worst_ms", worst(period.generation) },

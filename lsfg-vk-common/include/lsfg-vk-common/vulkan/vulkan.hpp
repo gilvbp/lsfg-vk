@@ -82,6 +82,7 @@ namespace vk {
         PFN_vkCmdBindPipeline CmdBindPipeline;
         PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets;
         PFN_vkCmdDispatch CmdDispatch;
+        PFN_vkCmdCopyImage CmdCopyImage;
         PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
         PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
         PFN_vkQueueSubmit QueueSubmit;

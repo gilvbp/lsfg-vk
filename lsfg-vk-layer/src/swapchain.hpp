@@ -13,6 +13,7 @@
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
 
 #include "lsfg-vk-nvlink/bridge.hpp"
+#include "overlay.hpp"
 #include "telemetry.hpp"
 
 #include <cstdint>
@@ -102,7 +103,10 @@ namespace lsfgvk::layer {
         ls::GameConf profile;
         SwapchainInfo info;
 
-        // set when statistics were asked for. declared last: it watches the timeline and the bridge
+        // set when the hud is shown
+        std::unique_ptr<Overlay> overlay;
+        // set when figures are needed. declared last: it watches the timeline and the bridge
+        // and publishes to the overlay
         std::unique_ptr<Telemetry> telemetry;
     };
 

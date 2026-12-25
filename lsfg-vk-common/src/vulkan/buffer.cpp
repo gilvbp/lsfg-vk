@@ -98,6 +98,10 @@ Buffer::Buffer(const vk::Vulkan& vk, const void* data, size_t size, VkBufferUsag
     copyDataToBuffer(vk, *this->memory, data, size);
 }
 
+void Buffer::write(const vk::Vulkan& vk, const void* data) const {
+    copyDataToBuffer(vk, *this->memory, data, this->size);
+}
+
 void Buffer::read(const vk::Vulkan& vk, void* data) const {
     void* buf{};
 

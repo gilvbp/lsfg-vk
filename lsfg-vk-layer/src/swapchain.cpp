@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include "swapchain.hpp"
+#include "overlay.hpp"
 #include "telemetry.hpp"
 #include "lsfg-vk-backend/lsfgvk.hpp"
 #include "lsfg-vk-common/configuration/config.hpp"
@@ -428,14 +429,30 @@ Swapchain::Swapchain(const vk::Vulkan& vk, backend::Instance& backend,
         );
     }
 
+    const std::string transport = useNvlink ? "nvlink" : this->crossDevice ? "dmabuf" : "single";
+    this->overlay = Overlay::create(vk, {
+        .width = extent.width,
+        .height = extent.height,
+        .format = hdr ? "rgba16f" : "rgba8",
+        .multiplier = this->profile.multiplier,
+        .flowScale = static_cast<double>(this->profile.flow_scale),
+        .transport = transport,
+        // cached since the transport was selected
+        .confirmed = useNvlink && nvlink::probe(vk, backend.vulkan()).verified,
+        .copiesTimed = useNvlink && Telemetry::timeCopies(),
+        .gamePci = Telemetry::pciAddress(vk),
+        .generatorPci = Telemetry::pciAddress(backend.vulkan())
+    }, this->info.format, this->info.colorSpace);
+
     // sync fds leave no timeline to watch
     this->telemetry = Telemetry::create(vk, backend.vulkan(), {
         .timeline = this->crossDevice ? VK_NULL_HANDLE : this->syncSemaphore->handle(),
         .bridge = this->bridge.get(),
+        .overlay = this->overlay.get(),
         .extent = extent,
         .format = format,
         .multiplier = this->profile.multiplier,
-        .transport = useNvlink ? "nvlink" : this->crossDevice ? "dmabuf" : "single"
+        .transport = transport
     });
 }
 
@@ -667,6 +684,15 @@ VkResult Swapchain::present(const vk::Vulkan& vk,
             destinationImage.getExtent(),
             copyDone
         );
+
+        if (this->overlay) {
+            if (!i) this->overlay->update(cmdbuf);
+            this->overlay->draw(cmdbuf, aquiredSwapchainImage);
+            // the real frame was captured before generation started, and presenting
+            // it waits for this submission
+            if (i == this->destinationImages.size() - 1)
+                this->overlay->draw(cmdbuf, swapchainImage);
+        }
 
         std::vector<VkSemaphore> waitSemaphores{ pass.acquireSemaphore.handle() };
         if (i) { // non-first pass

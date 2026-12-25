@@ -4,6 +4,7 @@
 
 #include "lsfg-vk-common/vulkan/vulkan.hpp"
 #include "lsfg-vk-nvlink/bridge.hpp"
+#include "overlay.hpp"
 #include "stats.hpp"
 
 #include <atomic>
@@ -22,8 +23,8 @@
 
 namespace lsfgvk::layer {
 
-    /// shows where the time of a frame goes. enabled by LSFGVK_STATS=1, prints a line
-    /// every two seconds and a summary when the swapchain ends.
+    /// shows where the time of a frame goes. LSFGVK_STATS=1 prints a line every two
+    /// seconds and a summary when the swapchain ends, an overlay gets the same figures.
     ///
     /// the presenting thread only takes timestamps and leaves them in a queue. sorting,
     /// printing and writing files happen on a thread of the telemetry, another one
@@ -44,21 +45,25 @@ namespace lsfgvk::layer {
             VkSemaphore timeline{};
             /// nullptr unless frames cross over nvlink
             nvlink::Bridge* bridge{};
+            /// nullptr unless the figures are to be drawn
+            Overlay* overlay{};
             VkExtent2D extent{};
             VkFormat format{};
             size_t multiplier{};
             std::string transport;
         };
 
-        /// whether statistics were asked for
-        static bool enabled();
+        /// whether statistics were asked for in the log
+        static bool logging();
+        /// pci address in the notation of lspci -D, empty if the driver does not report it
+        static std::string pciAddress(const vk::Vulkan& vk);
         /// whether copies between gpus are to be measured
         static bool timeCopies();
 
         /// create the telemetry of a swapchain
-        /// @param vk device of the game. it, the timeline and the bridge must outlive the telemetry
+        /// @param vk device of the game. it and the subject must outlive the telemetry
         /// @param generator device that generates frames, only used during creation
-        /// @return nullptr unless enabled by the environment
+        /// @return nullptr if neither the log nor an overlay needs figures
         static std::unique_ptr<Telemetry> create(const vk::Vulkan& vk,
             const vk::Vulkan& generator, Subject subject);
 

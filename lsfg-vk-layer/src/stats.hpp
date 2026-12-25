@@ -124,6 +124,11 @@ namespace lsfgvk::layer::stats {
     };
     Figures figures(const Period& period);
 
+    /// average time of a present call that is not one of the known parts
+    std::optional<double> otherMs(const Period& period);
+    /// average time spent on a kind of copy per real frame, all generated frames included
+    std::optional<double> perFrame(const nvlink::CopyTime& time, uint64_t frames);
+
     /// what a period belongs to
     struct Identity {
         std::string run;
